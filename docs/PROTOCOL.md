@@ -1,0 +1,116 @@
+# Lmark LK-300B protocol (from app v1.5.3, `com.limake.limake`)
+
+Source: static analysis of the APK (androguard decompiler). No printer
+traffic was captured. Items marked **UNVERIFIED** need a test on hardware.
+
+## Link
+
+- The printer uses **BLE GATT**, not classic Bluetooth serial.
+  The app has dead classic-RFCOMM code (`createRfcommSocket`). The app does not use it.
+- Service `0000FFE0-...`, write characteristic `0000FFE1-...`.
+- App write type is *write without response* (`setWriteType(1)`).
+- App requests MTU 203 and splits data into 200-byte chunks.
+- The app sleeps 200 ms between chunks. It does not wait for write confirmation.
+- Notifications: the app looks for `FFE9` under service `FFE1`. That service does not exist,
+  so this code path probably never enables notifications.
+  The reply flow works by accident through `onCharacteristicWrite` -> `readCharacteristic`. **UNVERIFIED**
+
+## Version differences: 1.5.3 -> 1.5.5
+
+The job format did not change. `createBTCode`, the byte tables, `ByteUtils`,
+and the BLE service class are the same in both versions. Changes that matter:
+
+- `OrderUtils.initWriteService`: if service FFE0 is missing, the app uses the first service.
+  If FFE1 is missing, it uses the first characteristic. This suggests newer
+  hardware may use other UUIDs. `lmarker` has the same fallback.
+- `onBTActiveData`: on type 320 (LK-300B) **any** notification starts the job, even an empty one.
+  On type 280 the reply must have at least one byte.
+- Print button: on type 320, a label with superscript/subscript marks is rejected
+  ("Content contains unsupported characters!"). The LK-300B does not need them.
+- Print settings: when a label has a serial number, the orientation setting is forced to horizontal.
+- The rest is UI (resource ids, layouts) and debug logging.
+
+## Why jobs can get stuck (hypothesis)
+
+1. The app always cuts 200-byte chunks, even if the MTU change failed. With MTU 23 a
+   200-byte write is cut or dropped. The job header holds the total length,
+   so the printer waits for bytes that never come.
+2. No confirmation per chunk, only a fixed delay. A busy phone can lose chunks.
+3. No timeout, no reset, no retry in the app.
+
+`lmarker` uses the real MTU and confirmed writes to remove these causes.
+
+## Command: status request
+
+`01 23` (`0x01`, `'#'`). The app sends it first and starts the job after
+**any** reply. The format of the reply is **UNKNOWN**. Run `lmarker inspect` and
+record it.
+
+## Command: print job
+
+All multi-byte numbers are big-endian.
+
+Header (13 bytes):
+
+| Offset | Size | Meaning |
+|---|---|---|
+| 0 | 1 | `0x02` |
+| 1 | 1 | `'A'` (0x41) |
+| 2 | 2 | total job length, including `'E'` |
+| 4 | 1 | job copies |
+| 5 | 1 | cut: `'C'` half cut, `'L'` split line, `'N'` none |
+| 6 | 1 | density 1..15. The app adds 7 when the value is 10 or more |
+| 7 | 1 | letter spacing 0..20 |
+| 8 | 1 | alignment: 1 left, 0 center |
+| 9 | 2 | horizontal offset. Default 400 (type 280) or 384 (type 320 = LK-300B) |
+| 11 | 1 | `int(media_adjust + 20)` |
+| 12 | 1 | `int(up_down * 10 + 30)` |
+
+Then one record per label, then the byte `'E'`.
+
+Label record, in order:
+
+| Size | Meaning |
+|---|---|
+| 1 | superscript/subscript count (0) |
+| 1,1,1,1,1 | has serial; serial `num`; `num3` (zero-padded); `A`; `a` |
+| 1 | label has a second line |
+| 3 | sup+sub count, sup count, sub count (0) |
+| 1 | 1 when length is automatic |
+| 1 | 0 |
+| 1 | number of Chinese characters |
+| 1 | style: `'N'` normal, `'L'` underline, `'F'` box |
+| 3 | media: `LAB` stickers, `TUB` tube, `STU` heat-shrink |
+| 1 | 0 |
+| 4 | length in mm as ASCII, or `Au` for automatic. Zero-padded |
+| 1 | size code, ASCII: LAB `'6'`, `'9'`, `'1'` (=12 mm); tubes `'3'`..`'6'` |
+| 2 | 0, 0 |
+| 4 | repeat count as 4 ASCII digits |
+| 1 | 0 |
+| 2 | repeat count as number |
+| 2 | length in dots: `length_mm * 12` |
+| 3 | 0 |
+| 1 | text byte count (line 1, plus line 2 + 1 when line 2 exists) |
+| 1,1 | orientation: horizontal `'0','4'`; vertical `'1','3'` |
+| 1 | text size 1..6 (raw number) |
+| 1 | zoom: 0 = 100%, 1 = 50% |
+| 4 | repeat count as 4 ASCII digits |
+| 1 | 0 |
+| 3 | serial start, ASCII, zero-padded to 3 bytes |
+| 1 | 0 |
+| 3 | serial end, same format |
+| 1 | 0 |
+| n | text: ASCII as is, CJK as GBK. Line 1, then `0x1A`, then line 2 |
+
+Text control bytes: serial mark (U+2460) becomes `0x12` (num), `0x14` (num3),
+`0x16` (`A`), `0x18` (`a`). Superscript mark `0x1C`, subscript mark `0x1E`
+are not implemented yet.
+
+## Not done yet
+
+- Reply format of the printer (status, error, out of tape, job done).
+- Electrical symbols (private-use characters U+E001..U+E059).
+  Superscript/subscript is not needed: app 1.5.5 rejects it on the LK-300B.
+- Proof on hardware that the record layout above is exact.
+  Compare `lmarker encode` output with a capture of the vendor app (Android
+  "Bluetooth HCI snoop log") for the same label. Any difference is a bug in this document.
