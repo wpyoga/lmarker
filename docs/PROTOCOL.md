@@ -129,5 +129,7 @@ Tested with `lmarker` on Linux/BlueZ. Lengths are measured by hand (about +-1 mm
 - Cut mode `L` ("split line") prints a mark and does not cut. `C` ("half cut") gives the half cut and the full cut above.
 - Text `ABC123`, size 3, letter space 0, automatic length: 19 mm. With letter space 10: 24 mm.
 - Fixed length 20 mm printed 18-19 mm.
-- First lead: 60 mm with automatic length. 51 mm with fixed length 20 mm, with `--media-adjust` 0 or -10.
-  So `--media-adjust` does not seem to change the lead. Not yet explained.
+- First lead: 60 mm with automatic length. 51 mm with fixed length 20 mm.
+  The lead also varies a little from print to print (user report), so single runs are
+  not enough to show a cause. Repeat each test at least twice before you draw a conclusion.
+  The change from 60 to 51 mm may be noise. `--media-adjust` (0 or -10) gave the same 51 mm.
