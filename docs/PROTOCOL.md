@@ -114,3 +114,20 @@ are not implemented yet.
 - Proof on hardware that the record layout above is exact.
   Compare `lmarker encode` output with a capture of the vendor app (Android
   "Bluetooth HCI snoop log") for the same label. Any difference is a bug in this document.
+
+## Hardware observations (LK-300B, 3.0 mm plain tube, app job format)
+
+Tested with `lmarker` on Linux/BlueZ. Lengths are measured by hand (about +-1 mm).
+
+- Link: chunks of 20 bytes, confirmed writes. The status request (`01 23`) gives the reply `00`.
+  The printer sends no other notification, also not at the end of a job.
+- Defaults that work: media `TUB`, size `3.0`. Media `LAB` 12 mm gave blank and cut-off output.
+- Sequence on the tube: lead (handle), half cut, text, full cut. The last text has no full cut.
+- Header byte 4 (`--copies`) repeats the **whole job**. Each copy has its own lead (32 mm, the first one 51-60 mm).
+- The per-label repeat (`--repeat`, `repeat` column) prints the repeats one after the other.
+  There is one lead for the job. This is the same as the vendor app.
+- Cut mode `L` ("split line") prints a mark and does not cut. `C` ("half cut") gives the half cut and the full cut above.
+- Text `ABC123`, size 3, letter space 0, automatic length: 19 mm. With letter space 10: 24 mm.
+- Fixed length 20 mm printed 18-19 mm.
+- First lead: 60 mm with automatic length. 51 mm with fixed length 20 mm, with `--media-adjust` 0 or -10.
+  So `--media-adjust` does not seem to change the lead. Not yet explained.
