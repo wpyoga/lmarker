@@ -194,13 +194,15 @@ Test: labels `01`..`N`, `--repeat 2`, `--length 10`, one job each. Each label re
 
 ## Calibration values (header bytes 9-12)
 
-Names are from the app's resource strings (Chinese text in brackets).
+Names are from the app's resource strings (Chinese text in brackets). Results are user measurements.
 
-| Option | Header | App name | Effect (tested = T) |
+| CLI option | Header | App name | Result |
 |---|---|---|---|
-| `--left-right` | bytes 9-10, default 384 | Center adjustment (打印内容左右调整) | T: 264 = 120 dots less. The first half cut came 10 mm earlier (handle 50 -> 40 mm). The text stayed at 50 mm. So the cuts no longer match the text. 12 dots = 1 mm |
-| `--media-adjust` | byte 11 = value + 20 | Length revise (套管长度校正) | Tube length correction. Seems to change the label length by about 1 mm at -10 |
-| `--up-down` | byte 12 = value * 10 + 30 | Height adjustment (打印内容上下调整) | Position of the content across the tube. Not tested |
+| `--cut-shift MM` (raw: `--left-right DOTS`) | bytes 9-10 = 384 + 12 * MM | Center adjustment (打印内容左右调整) | Moves the **cuts** along the tube against the text. -10 mm: first half cut 10 mm earlier, text did not move. Default 0 is perfect for the LK-300B. The handle length does not change. |
+| `--length-adjust PERCENT` (old name `--media-adjust`) | byte 11 = value + 20 | Length revise (套管长度校正) | Percent change of the label length. -10 gave 18 mm for a 20 mm label. Text size does not change. Centered text stays centered. The handle does not change. One report says +20 gave +50 %: not explained, measure again. |
+| `--up-down N` | byte 12 = value * 10 + 30 | Height adjustment (打印内容上下调整) | Moves the text across the tube (1.5 moved it "up"). Unit not measured. The app range is -3.0..3.0 in steps of 0.1. |
 
-- The handle (50 mm for the first job, 32 mm for each later copy) is not set by these values.
-  `--left-right` only moves the cuts against the content. Keep 384 unless the cuts are a little off.
+- The handle is 50 mm for the first set of a job and 32 mm for each later set (`--copies`). It does not change with
+  `--length`, `--align`, or the three values above. No job value for the handle is known.
+- `--copies N` prints the whole set N times, with a handle for each set. `--repeat-each N` (old name `--repeat`)
+  prints each label N times in a row, with one handle.

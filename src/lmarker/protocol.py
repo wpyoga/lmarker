@@ -20,6 +20,7 @@ MEDIA_SIZES = {
 }
 CUT_MODES = {"half": "C", "line": "L", "none": "N"}
 STYLES = {"underline": "L", "normal": "N", "box": "F"}
+DOTS_PER_MM = 12
 DEFAULT_LEFT_RIGHT = {"280": 400, "320": 384}  # LK-300B is the "320/300B" type
 
 _CJK = re.compile(r"[一-龥-]")
@@ -116,6 +117,12 @@ def _validate(s: Settings) -> None:
         raise ProtocolError("word_space must be 0..20")
     if not 1 <= s.copies <= 255:
         raise ProtocolError("copies must be 1..255")
+    if not -20 <= s.media_adjust <= 20:
+        raise ProtocolError("length adjust must be -20..20 (percent)")
+    if not -3.0 <= s.up_down <= 3.0:
+        raise ProtocolError("up/down must be -3.0..3.0")
+    if s.left_right is not None and not 0 <= s.left_right <= 0xFFFF:
+        raise ProtocolError("left/right offset must be 0..65535 dots")
 
 
 def _size_code(s: Settings) -> int:
@@ -224,7 +231,7 @@ def _encode_label(lb: Label, s: Settings) -> bytes:
     o += rep
     o.append(0)
     o += lb.repeat.to_bytes(2, "big")
-    o += (lb.length_mm * 12).to_bytes(2, "big")  # length in dots (12 dots/mm)
+    o += (lb.length_mm * DOTS_PER_MM).to_bytes(2, "big")  # length in dots (12 dots/mm)
     o += b"\x00\x00\x00"
     o.append(str_len & 0xFF)
     o.append(ord("1" if vertical else "0"))

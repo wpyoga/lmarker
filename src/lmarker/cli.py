@@ -13,6 +13,7 @@ from .labels import load_labels
 from .protocol import (
     CUT_MODES,
     DEFAULT_LEFT_RIGHT,
+    DOTS_PER_MM,
     MEDIA_SIZES,
     ProtocolError,
     Settings,
@@ -27,23 +28,26 @@ def _add_job_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--media", choices=sorted(MEDIA_SIZES), default="TUB", help="TUB = tube, STU = heat-shrink tube, LAB = stickers")
     p.add_argument("--size", default="3.0", help="TUB/STU: 3.0 4.0 5.0 6.0. LAB: 6 9 12 (mm)")
     p.add_argument("--copies", type=int, default=1,
-                   help="copies of the whole job (default 1). Each copy gets its own lead. Use --repeat instead")
+                   help="print the whole set of labels N times (default 1). Each set has its own handle. "
+                        "Good for identical panels. To repeat each label in a row use --repeat-each")
     p.add_argument("--cut", choices=sorted(CUT_MODES), default="line")
     p.add_argument("--density", type=int, default=5, help="1..15")
     p.add_argument("--word-space", type=int, default=0, help="0..20")
     p.add_argument("--align", choices=["left", "center"], default="center")
-    p.add_argument("--left-right", type=int, default=None, metavar="DOTS",
-                   help="app: 'print content left/right adjustment'. Moves the content against the "
-                        "cuts, 12 dots = 1 mm. The default (384) matches them. It does not set the handle")
-    p.add_argument("--media-adjust", type=float, default=0.0, metavar="N",
-                   help="app: 'tube length correction', -20..20")
+    p.add_argument("--cut-shift", type=float, default=0.0, metavar="MM",
+                   help="move the cuts along the tube against the text. Plus = later, minus = "
+                        "earlier. The default 0 is right for the LK-300B. It does not change the handle")
+    p.add_argument("--left-right", type=int, default=None, metavar="DOTS", help=argparse.SUPPRESS)
+    p.add_argument("--length-adjust", "--media-adjust", dest="media_adjust", type=float, default=0.0,
+                   metavar="PERCENT", help="make the labels longer (plus) or shorter (minus), -20..20 percent. "
+                   "Text size and centering stay the same")
     p.add_argument("--up-down", type=float, default=0.0, metavar="N",
-                   help="app: 'print content height adjustment' (across the tube), -3.0..3.0")
+                   help="move the text across the tube, -3.0..3.0 (unit not measured yet)")
     p.add_argument("--length", type=int, default=None, metavar="MM",
                    help="fixed label length in mm (0 = automatic). A CSV column overrides it")
-    p.add_argument("--repeat", type=int, default=None, metavar="N",
-                   help="copies of each label, printed one label after the other (1..9999). "
-                        "This is the app's repeat. A CSV column overrides it")
+    p.add_argument("--repeat-each", "--repeat", dest="repeat", type=int, default=None, metavar="N",
+                   help="print each label N times in a row (1..9999), then the next label. "
+                        "One handle for the job. A CSV column 'repeat' overrides it")
     p.add_argument("--text-size", type=int, choices=range(1, 7), default=None,
                    help="text size 1..6 for labels that do not set it")
     p.add_argument("--max-job-bytes", type=int, default=DEFAULT_MAX_JOB_BYTES, metavar="N",
@@ -53,10 +57,13 @@ def _add_job_args(p: argparse.ArgumentParser) -> None:
 
 
 def _settings(a: argparse.Namespace) -> Settings:
+    left_right = a.left_right
+    if left_right is None and a.cut_shift:
+        left_right = DEFAULT_LEFT_RIGHT[a.device] + round(a.cut_shift * DOTS_PER_MM)
     return Settings(
         device=a.device, media=a.media, size=a.size, copies=a.copies, cut=a.cut,
         density=a.density, word_space=a.word_space, align=a.align,
-        left_right=a.left_right, media_adjust=a.media_adjust, up_down=a.up_down, zoom=a.zoom,
+        left_right=left_right, media_adjust=a.media_adjust, up_down=a.up_down, zoom=a.zoom,
     )
 
 
@@ -98,6 +105,15 @@ async def _inspect(a) -> int:
         reply = await pr.status()
         print("status reply:", reply.hex(" ") if reply is not None else "none (timeout)")
     return 0
+
+
+def _show(d: bytes) -> str:
+    """Show a printer message as text when it is plain ASCII, else as hex."""
+    try:
+        s = d.decode("ascii")
+    except UnicodeDecodeError:
+        return d.hex(" ")
+    return s if s and s.isprintable() else d.hex(" ")
 
 
 async def _wait_over(
@@ -172,8 +188,7 @@ async def _print(a) -> int:
                 print(f"job {n} finished after {took:.0f} s")
         print(f"printer messages ({len(pr.reply_log)}):")
         for ts, d in pr.reply_log:
-            shown = d.decode("ascii") if d.isascii() and d.isprintable() else d.hex(" ")
-            print(f"  +{ts:6.2f}s  {shown or '(empty)'}")
+            print(f"  +{ts:6.2f}s  {_show(d) or '(empty)'}")
     return 0
 
 
