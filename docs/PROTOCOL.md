@@ -133,3 +133,23 @@ Tested with `lmarker` on Linux/BlueZ. Lengths are measured by hand (about +-1 mm
   The lead also varies a little from print to print (user report), so single runs are
   not enough to show a cause. Repeat each test at least twice before you draw a conclusion.
   The change from 60 to 51 mm may be noise. `--media-adjust` (0 or -10) gave the same 51 mm.
+
+## Job size limit
+
+Test: labels `01`..`N`, `--repeat 2`, `--length 10`, one job each. Each label record is 57 bytes
+(58 bytes when the text has 3 characters). Job size = 14 + the sum of the records.
+
+| Labels | Job bytes | Result |
+|---|---|---|
+| 100 - 284 | 5715 - 16387 | prints |
+| 287, 290, 300, 1000 | 16561, 16735, 17315, 57916 | printer hangs ("processing data" on its screen), cancel key has no effect |
+
+- The limit is between 16387 and 16561 bytes. 16384 (16 KiB) is still possible: 16387 bytes is
+  16374 bytes without the 13-byte header and the final `E`. A test with jobs of 16384 / 16385 bytes
+  of records would settle it.
+- The vendor app refuses jobs above 10000 bytes (`createBTCode().size() <= 10000`).
+- It is not known if the limit counts bytes or printed pieces (labels x repeat). Test: 287 labels with
+  `--repeat 1` has the same bytes and half the pieces.
+- `lmarker` splits a larger label list into jobs of at most 10000 bytes and waits for an idle printer
+  before each later job. Each job has its own lead.
+- A job sent while the printer prints is accepted when it is small (2374 bytes). The printer printed it afterwards.
