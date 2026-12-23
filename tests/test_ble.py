@@ -4,7 +4,10 @@ import pytest
 
 from lmarker import ble
 from lmarker.ble import PRINT_OVER, RIBBON_OVER, Printer, PrinterError
-from lmarker.cli import _send_protected, _show, _wait_over
+from types import SimpleNamespace
+
+from lmarker import cli
+from lmarker.cli import _run_job, _send_protected, _show, _wait_over
 
 
 def test_job_end_messages_are_events_not_status_replies():
@@ -82,7 +85,7 @@ class _Ribbon:
 
 
 def test_ribbon_over_is_a_warning_by_default():
-    assert asyncio.run(_wait_over(_Ribbon(), 5, "job 1")) is not None
+    assert asyncio.run(_wait_over(_Ribbon(), 5, "job 1"))[0] == "ribbon"
     with pytest.raises(PrinterError, match="RibbonOver"):
         asyncio.run(_wait_over(_Ribbon(), 5, "job 1", stop_on_ribbon=True))
 
@@ -103,3 +106,52 @@ def test_ribbon_grace_sees_print_over(capsys):
     assert "'Print Over' followed" in capsys.readouterr().out
     asyncio.run(_wait_over(_Ribbon(), 5, "job 1", grace=2))
     assert "no 'Print Over'" in capsys.readouterr().out
+
+
+class _Fake:
+    """A printer that answers each job with the next message of a list."""
+
+    def __init__(self, ends):
+        self.ends = list(ends)
+        self.sent = 0
+
+    def clear_print_over(self):
+        pass
+
+    async def send(self, data, progress=None):
+        self.sent += 1
+
+    async def wait_job_end(self, timeout):
+        return self.ends.pop(0)
+
+    async def wait_print_over(self, timeout):
+        return False
+
+
+def _args(**kw):
+    base = dict(retry=3, fail_time=6.5, idle_timeout=5.0, stop_on_ribbon_over=False,
+                ribbon_grace=0.0, no_wait=False)
+    base.update(kw)
+    return SimpleNamespace(**base)
+
+
+def test_a_rejected_job_is_sent_again(monkeypatch):
+    monkeypatch.setattr(cli, "RETRY_DELAY", 0)
+    fake = _Fake(["ribbon", "ribbon", "over"])  # the fake answers at once: faster than 6.5 s
+    asyncio.run(_run_job(fake, b"x", 1, 1, _args()))
+    assert fake.sent == 3
+
+
+def test_a_slow_ribbon_over_is_a_good_job(monkeypatch):
+    monkeypatch.setattr(cli, "RETRY_DELAY", 0)
+    fake = _Fake(["ribbon"])
+    asyncio.run(_run_job(fake, b"x", 1, 1, _args(fail_time=0)))  # any time counts as slow
+    assert fake.sent == 1
+
+
+def test_retries_end(monkeypatch):
+    monkeypatch.setattr(cli, "RETRY_DELAY", 0)
+    fake = _Fake(["ribbon"] * 5)
+    with pytest.raises(PrinterError, match="rejected 3 times"):
+        asyncio.run(_run_job(fake, b"x", 1, 1, _args(retry=2)))
+    assert fake.sent == 3

@@ -124,8 +124,8 @@ def _show(d: bytes) -> str:
 
 async def _wait_over(
     pr: ble.Printer, seconds: float, what: str, stop_on_ribbon: bool = False, grace: float = 0.0
-) -> float | None:
-    """Wait for the end of a job. Return the seconds waited, or None on timeout.
+) -> tuple[str, float] | None:
+    """Wait for the end of a job. Return ("over" or "ribbon", seconds waited), or None on timeout.
 
     'Print Over' and 'RibbonOver' both end a job. 'RibbonOver' also comes after a good print
     when the cartridge chip counter is used up. It stops the run only with `stop_on_ribbon`.
@@ -147,11 +147,49 @@ async def _wait_over(
                     print(f"{what}: 'Print Over' followed after {time.monotonic() - t0:.1f} s")
                 else:
                     print(f"{what}: no 'Print Over' in {grace:.0f} s after 'RibbonOver'")
-            return took
+            return "ribbon", took
         if end == "over":
-            return time.monotonic() - start
+            return "over", time.monotonic() - start
         print(f"{what}: {time.monotonic() - start:.0f} s, still waiting (Ctrl-C to stop)...")
     return None
+
+
+RETRY_DELAY = 1.0  # seconds between a failed job and its retry
+
+
+async def _run_job(pr, data: bytes, n: int, total: int, a) -> None:
+    """Send one job and wait for its end. Send it again when the printer rejects it.
+
+    The printer checks the ribbon cartridge at the start of a job. About one job in four
+    fails this check: it ends after about 4 s with 'RibbonOver', prints nothing, and the screen
+    says that the ribbon is invalid. A good job takes 8 s or more.
+    """
+    for attempt in range(a.retry + 1):
+        pr.clear_print_over()
+        print(f"job {n}/{total}" + (f" (try {attempt + 1})" if attempt else ""))
+        await _send_protected(pr, data, lambda s, t: print(f"\r{s}/{t}", end="", flush=True))
+        print()
+        if n == total and a.no_wait:
+            return  # no end message to check
+        result = await _wait_over(pr, a.idle_timeout, f"job {n}", a.stop_on_ribbon_over, a.ribbon_grace)
+        if result is None:
+            raise ble.PrinterError(
+                f"no job end message after {a.idle_timeout:.0f} s. Job {n} of {total} "
+                "may be stuck. The next job was not sent. Check the printer"
+            )
+        kind, took = result
+        if kind == "ribbon" and took < a.fail_time:
+            if attempt < a.retry:
+                print(f"job {n}: ended after {took:.1f} s with 'RibbonOver'. The printer rejected "
+                      f"the job (ribbon check). Sending it again ({attempt + 1} of {a.retry})")
+                await asyncio.sleep(RETRY_DELAY)
+                continue
+            raise ble.PrinterError(
+                f"job {n} was rejected {a.retry + 1} times (ended after {took:.1f} s with "
+                "'RibbonOver'). Check the cartridge and its contacts"
+            )
+        print(f"job {n} finished after {took:.0f} s")
+        return
 
 
 async def _send_protected(pr, data: bytes, progress=None) -> None:
@@ -186,19 +224,8 @@ async def _print(a) -> int:
                 if await _wait_over(pr, a.wait_idle, "busy", a.stop_on_ribbon_over) is None:
                     print("warning: still busy. The job is sent anyway.")
         for n, data in enumerate(jobs, start=1):
-            pr.clear_print_over()
-            print(f"job {n}/{len(jobs)}")
-            await _send_protected(pr, data, lambda s, t: print(f"\r{s}/{t}", end="", flush=True))
-            print()
-            if n < len(jobs) or not a.no_wait:
-                # The next job waits for the end of this one. A full buffer hangs the printer.
-                took = await _wait_over(pr, a.idle_timeout, f"job {n}", a.stop_on_ribbon_over, a.ribbon_grace)
-                if took is None:
-                    raise ble.PrinterError(
-                        f"no 'Print Over' after {a.idle_timeout:.0f} s. Job {n} of {len(jobs)} "
-                        "may be stuck. The next job was not sent. Check the printer"
-                    )
-                print(f"job {n} finished after {took:.0f} s")
+            # The next job waits for the end of this one. A full buffer hangs the printer.
+            await _run_job(pr, data, n, len(jobs), a)
         print(f"printer messages ({len(pr.reply_log)}):")
         for ts, d in pr.reply_log:
             print(f"  +{ts:6.2f}s  {_show(d) or '(empty)'}")
@@ -238,8 +265,13 @@ def main(argv: list[str] | None = None) -> int:
                    help="seconds to wait for 'Print Over' after each job (default 1800)")
     p.add_argument("--stop-on-ribbon-over", action="store_true",
                    help="stop after a 'RibbonOver' message. Without it the message only gives a warning")
-    p.add_argument("--ribbon-grace", type=float, default=5.0, metavar="SEC",
-                   help="after 'RibbonOver', wait SEC seconds to see if 'Print Over' follows (default 5)")
+    p.add_argument("--retry", type=int, default=3, metavar="N",
+                   help="send a job again, up to N times, when the printer rejects it (default 3)")
+    p.add_argument("--fail-time", type=float, default=6.5, metavar="SEC",
+                   help="a job that ends with 'RibbonOver' in less than SEC seconds was rejected (default 6.5)")
+    p.add_argument("--ribbon-grace", type=float, default=0.0, metavar="SEC",
+                   help="after 'RibbonOver', wait SEC seconds to see if 'Print Over' follows. "
+                        "It never did in the tests, so the default is 0")
     p.add_argument("--no-wait", action="store_true",
                    help="do not wait for 'Print Over' after the last job")
     p.add_argument("-v", "--verbose", action="store_true")

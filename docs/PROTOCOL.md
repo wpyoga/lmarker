@@ -248,3 +248,20 @@ User runs, in order. Text `ABC 123` (ASCII) and `繁体字` (Chinese, all in GB2
   (chinese2, chinese3 x3) are Chinese. No ASCII job (13 runs) was fast. Not proven: 4 of about 24 Chinese runs.
 - Ideas for the fast failure: the Chinese text is as long as the label (about 19-20 mm at size 3 for 3 characters),
   so a longer `--length` may help; or a problem of the printer with Chinese glyphs.
+
+### Cause of the fast failures: the ribbon check
+
+Four more test runs (54 jobs in all) and the printer screen:
+
+- A job that ends after 3.9-4.7 s did not print. Every printed job took 8.0 s or more. No job is in between.
+- On the screen, at the same time: "色带无效" (ribbon invalid) or "色带和机器不匹配 取出色带"
+  (ribbon and machine do not match, remove the ribbon). So the printer checks the cartridge chip at the
+  start of a job. The check fails about one time in four (13 of 54 jobs), with the new cartridge as well.
+- The text does not matter. Failures: dense ASCII 0 of 6, `ABC 123` 1 of 6, `a` 7 of 24, `繁体字` 5 of 18,
+  also with `--length 30`. The font is monospaced, so 3 Chinese characters are as wide as 3 ASCII characters:
+  the idea of a text that is too long for the label is wrong.
+- The failed job ends with `RibbonOver`. A job that is sent again at once is accepted (the next job in the
+  test series printed). A job with `RibbonOver` after 8 s or more printed.
+- `lmarker print` sends such a job again (`--retry`, default 3). The test for "rejected" is: `RibbonOver` in
+  less than `--fail-time` seconds (default 6.5).
+- Not known: why the check fails. Maybe dirty contacts, or the cartridge model.
