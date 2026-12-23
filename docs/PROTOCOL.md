@@ -180,11 +180,27 @@ Test: labels `01`..`N`, `--repeat 2`, `--length 10`, one job each. Each label re
 
 ## More printer messages and failure states
 
-- `52 69 62 62 6f 6e 4f 76 65 72` = ASCII `RibbonOver`. Seen after a job was sent, instead of `Print Over`,
-  once after a cancel on the printer and once right after a 72-byte job. The screen then showed
-  "请操作APP" (operate the app). I think it means that the ribbon is used up. Not confirmed.
-  The vendor app has no code for this message (no string `Over` in its code).
+- `52 69 62 62 6f 6e 4f 76 65 72` = ASCII `RibbonOver`. It comes at the end of a job **instead of** `Print Over`
+  when the cartridge chip counter (LM312B cartridge, ribbon from an LM33B(C)) says "used up".
+  The print is good in that case (user report). `lmarker` treats it as a job end and shows a warning.
+  The vendor app has no code for this message.
+- The printer has an online mode ("联机" key). It accepts data over Bluetooth at any time, but it
+  prints only in online mode. The screen then shows "请操作APP" (operate the app). The status reply `00` does
+  not show the mode.
 - A job that is cut off during the send (Ctrl-C) leaves the printer on "正在处理数据..." (processing data).
   The cancel key does not help. The job header states the total length, so the printer waits for the rest.
   `lmarker` now finishes the send on the first Ctrl-C. No software reset is known.
 - A job larger than the limit (see above) gives the same state.
+
+## Calibration values (header bytes 9-12)
+
+Names are from the app's resource strings (Chinese text in brackets).
+
+| Option | Header | App name | Effect (tested = T) |
+|---|---|---|---|
+| `--left-right` | bytes 9-10, default 384 | Center adjustment (打印内容左右调整) | T: 264 = 120 dots less. The first half cut came 10 mm earlier (handle 50 -> 40 mm). The text stayed at 50 mm. So the cuts no longer match the text. 12 dots = 1 mm |
+| `--media-adjust` | byte 11 = value + 20 | Length revise (套管长度校正) | Tube length correction. Seems to change the label length by about 1 mm at -10 |
+| `--up-down` | byte 12 = value * 10 + 30 | Height adjustment (打印内容上下调整) | Position of the content across the tube. Not tested |
+
+- The handle (50 mm for the first job, 32 mm for each later copy) is not set by these values.
+  `--left-right` only moves the cuts against the content. Keep 384 unless the cuts are a little off.

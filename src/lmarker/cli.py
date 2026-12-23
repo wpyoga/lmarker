@@ -32,9 +32,13 @@ def _add_job_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--density", type=int, default=5, help="1..15")
     p.add_argument("--word-space", type=int, default=0, help="0..20")
     p.add_argument("--align", choices=["left", "center"], default="center")
-    p.add_argument("--left-right", type=int, default=None)
-    p.add_argument("--media-adjust", type=float, default=0.0)
-    p.add_argument("--up-down", type=float, default=0.0)
+    p.add_argument("--left-right", type=int, default=None, metavar="DOTS",
+                   help="app: 'print content left/right adjustment'. Moves the content against the "
+                        "cuts, 12 dots = 1 mm. The default (384) matches them. It does not set the handle")
+    p.add_argument("--media-adjust", type=float, default=0.0, metavar="N",
+                   help="app: 'tube length correction', -20..20")
+    p.add_argument("--up-down", type=float, default=0.0, metavar="N",
+                   help="app: 'print content height adjustment' (across the tube), -3.0..3.0")
     p.add_argument("--length", type=int, default=None, metavar="MM",
                    help="fixed label length in mm (0 = automatic). A CSV column overrides it")
     p.add_argument("--repeat", type=int, default=None, metavar="N",
@@ -96,20 +100,25 @@ async def _inspect(a) -> int:
     return 0
 
 
-async def _wait_over(pr: ble.Printer, seconds: float, what: str) -> float | None:
-    """Wait for 'Print Over'. Return the seconds waited, or None on timeout.
+async def _wait_over(
+    pr: ble.Printer, seconds: float, what: str, stop_on_ribbon: bool = False
+) -> float | None:
+    """Wait for the end of a job. Return the seconds waited, or None on timeout.
 
-    Raise PrinterError when the printer sends 'RibbonOver'.
+    'Print Over' and 'RibbonOver' both end a job. 'RibbonOver' also comes after a good print
+    when the cartridge chip counter is used up. It stops the run only with `stop_on_ribbon`.
     """
     start = time.monotonic()
     while time.monotonic() - start < seconds:
         step = min(30.0, seconds - (time.monotonic() - start))
         end = await pr.wait_job_end(step)
         if end == "ribbon":
-            raise ble.PrinterError(
-                f"{what}: the printer sent 'RibbonOver'. The ribbon may be used up. "
-                "Check the printer. The next job was not sent"
-            )
+            if stop_on_ribbon:
+                raise ble.PrinterError(
+                    f"{what}: the printer sent 'RibbonOver'. The next job was not sent"
+                )
+            print(f"{what}: the printer sent 'RibbonOver' (ribbon or cartridge counter used up)")
+            return time.monotonic() - start
         if end == "over":
             return time.monotonic() - start
         print(f"{what}: {time.monotonic() - start:.0f} s, still waiting (Ctrl-C to stop)...")
@@ -145,7 +154,7 @@ async def _print(a) -> int:
             reply = await pr.status()
             print("status:", reply.hex(" ") if reply is not None else "no reply (printer busy?)")
             if reply is None and a.wait_idle > 0:
-                if await _wait_over(pr, a.wait_idle, "busy") is None:
+                if await _wait_over(pr, a.wait_idle, "busy", a.stop_on_ribbon_over) is None:
                     print("warning: still busy. The job is sent anyway.")
         for n, data in enumerate(jobs, start=1):
             pr.clear_print_over()
@@ -154,7 +163,7 @@ async def _print(a) -> int:
             print()
             if n < len(jobs) or not a.no_wait:
                 # The next job waits for the end of this one. A full buffer hangs the printer.
-                took = await _wait_over(pr, a.idle_timeout, f"job {n}")
+                took = await _wait_over(pr, a.idle_timeout, f"job {n}", a.stop_on_ribbon_over)
                 if took is None:
                     raise ble.PrinterError(
                         f"no 'Print Over' after {a.idle_timeout:.0f} s. Job {n} of {len(jobs)} "
@@ -199,6 +208,8 @@ def main(argv: list[str] | None = None) -> int:
                         "before the send. Default 0: send anyway")
     p.add_argument("--idle-timeout", type=float, default=1800.0, metavar="SEC",
                    help="seconds to wait for 'Print Over' after each job (default 1800)")
+    p.add_argument("--stop-on-ribbon-over", action="store_true",
+                   help="stop after a 'RibbonOver' message. Without it the message only gives a warning")
     p.add_argument("--no-wait", action="store_true",
                    help="do not wait for 'Print Over' after the last job")
     p.add_argument("-v", "--verbose", action="store_true")

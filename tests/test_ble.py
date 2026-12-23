@@ -4,7 +4,7 @@ import pytest
 
 from lmarker import ble
 from lmarker.ble import PRINT_OVER, RIBBON_OVER, Printer, PrinterError
-from lmarker.cli import _send_protected
+from lmarker.cli import _send_protected, _wait_over
 
 
 def test_job_end_messages_are_events_not_status_replies():
@@ -71,3 +71,14 @@ def test_ctrl_c_does_not_cut_the_send():
         assert sent == [0, 1, 2, 3, 4]  # the send ended anyway
 
     asyncio.run(run())
+
+
+class _Ribbon:
+    async def wait_job_end(self, timeout):
+        return "ribbon"
+
+
+def test_ribbon_over_is_a_warning_by_default():
+    assert asyncio.run(_wait_over(_Ribbon(), 5, "job 1")) is not None
+    with pytest.raises(PrinterError, match="RibbonOver"):
+        asyncio.run(_wait_over(_Ribbon(), 5, "job 1", stop_on_ribbon=True))
