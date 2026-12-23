@@ -148,6 +148,37 @@ def encode_job(labels: list[Label], settings: Settings | None = None) -> bytes:
     return bytes(out)
 
 
+# The vendor app refuses jobs above 10000 bytes. In hardware tests a job of 16387 bytes
+# worked and a job of 16561 bytes made the printer hang. See docs/PROTOCOL.md.
+APP_MAX_JOB_BYTES = 10000
+_JOB_OVERHEAD = 14  # 13 header bytes + the final 'E'
+
+
+def split_jobs(
+    labels: list[Label], settings: Settings | None = None, max_bytes: int = APP_MAX_JOB_BYTES
+) -> list[bytes]:
+    """Build one or more jobs. No job is longer than `max_bytes` (0 = no limit).
+
+    Labels stay in order. Each job has its own lead on the tube.
+    """
+    s = settings or Settings()
+    if max_bytes <= 0:
+        return [encode_job(labels, s)]
+    _validate(s)
+    groups: list[list[Label]] = []
+    size = _JOB_OVERHEAD
+    for lb in labels:
+        n = len(_encode_label(lb, s))
+        if _JOB_OVERHEAD + n > max_bytes:
+            raise ProtocolError(f"label {lb.line1!r} alone is larger than {max_bytes} bytes")
+        if not groups or size + n > max_bytes:
+            groups.append([])
+            size = _JOB_OVERHEAD
+        groups[-1].append(lb)
+        size += n
+    return [encode_job(g, s) for g in groups]
+
+
 def _encode_label(lb: Label, s: Settings) -> bytes:
     if not 1 <= lb.text_size <= 6:
         raise ProtocolError("text_size must be 1..6")

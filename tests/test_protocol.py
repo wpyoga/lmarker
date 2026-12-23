@@ -1,7 +1,7 @@
 import pytest
 
 from lmarker.labels import load_labels
-from lmarker.protocol import Label, ProtocolError, Settings, encode_job
+from lmarker.protocol import Label, ProtocolError, Settings, encode_job, split_jobs
 
 
 def test_header_and_trailer():
@@ -99,3 +99,24 @@ def test_load_defaults(tmp_path):
     labels = load_labels(c, {"length_mm": 40, "text_size": 2})
     assert [x.length_mm for x in labels] == [40, 25]
     assert labels[0].text_size == 2
+
+
+def test_split_jobs_limit_and_order():
+    labels = [Label(f"Z{i:03d}Z") for i in range(1, 401)]
+    jobs = split_jobs(labels, Settings(), max_bytes=10000)
+    assert len(jobs) > 1
+    assert all(len(j) <= 10000 and j[-1] == ord("E") for j in jobs)
+    # every job has a correct length field, and no label is lost or duplicated
+    assert all(int.from_bytes(j[2:4], "big") == len(j) for j in jobs)
+    joined = b"".join(jobs)
+    assert [joined.count(f"Z{i:03d}Z".encode()) for i in range(1, 401)] == [1] * 400
+    assert len(split_jobs(labels, Settings(), max_bytes=0)) == 1
+
+
+def test_split_jobs_small_job_stays_one():
+    assert len(split_jobs([Label("A"), Label("B")])) == 1
+
+
+def test_split_jobs_label_too_large():
+    with pytest.raises(ProtocolError):
+        split_jobs([Label("A" * 200)], Settings(), max_bytes=100)

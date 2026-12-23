@@ -16,7 +16,8 @@ from .protocol import (
     MEDIA_SIZES,
     ProtocolError,
     Settings,
-    encode_job,
+    APP_MAX_JOB_BYTES,
+    split_jobs,
 )
 
 
@@ -41,6 +42,9 @@ def _add_job_args(p: argparse.ArgumentParser) -> None:
                         "This is the app's repeat. A CSV column overrides it")
     p.add_argument("--text-size", type=int, choices=range(1, 7), default=None,
                    help="text size 1..6 for labels that do not set it")
+    p.add_argument("--max-job-bytes", type=int, default=APP_MAX_JOB_BYTES, metavar="N",
+                   help="split the labels into several jobs of at most N bytes (default 10000, "
+                        "the vendor app limit; 0 = never split). A longer job can hang the printer")
     p.add_argument("--zoom", type=int, choices=[100, 50], default=100)
 
 
@@ -52,7 +56,7 @@ def _settings(a: argparse.Namespace) -> Settings:
     )
 
 
-def _build(a: argparse.Namespace) -> bytes:
+def _build(a: argparse.Namespace) -> list[bytes]:
     defaults = {}
     if a.length is not None:
         defaults["length_mm"] = a.length
@@ -60,7 +64,7 @@ def _build(a: argparse.Namespace) -> bytes:
         defaults["repeat"] = a.repeat
     if a.text_size is not None:
         defaults["text_size"] = a.text_size
-    return encode_job(load_labels(a.file, defaults), _settings(a))
+    return split_jobs(load_labels(a.file, defaults), _settings(a), a.max_job_bytes)
 
 
 async def _scan(a) -> int:
@@ -85,28 +89,47 @@ async def _inspect(a) -> int:
     return 0
 
 
+async def _wait_idle(pr: ble.Printer, seconds: float, what: str) -> bytes | None:
+    """Ask for the status until the printer replies, or until `seconds` have passed."""
+    deadline = time.monotonic() + seconds
+    while True:
+        reply = await pr.status()
+        if reply is not None or time.monotonic() >= deadline:
+            return reply
+        print(f"{what}: no reply, the printer may be busy...")
+
+
 async def _print(a) -> int:
-    data = _build(a)
-    print(f"job: {len(data)} bytes")
+    jobs = _build(a)
+    print(f"{len(jobs)} job(s): " + ", ".join(f"{len(j)} bytes" for j in jobs))
+    if len(jobs) > 1 and a.no_status:
+        raise ble.PrinterError("several jobs need the status request to wait between them")
+
     def log(m: str) -> None:
         if a.verbose or m.startswith("<-"):
             print(("\n" if m.startswith("<-") else "") + m)
 
     async with ble.Printer(a.address, chunk=a.chunk, ack=not a.no_ack, gap=a.gap, log=log) as pr:
-        if not a.no_status:
-            deadline = time.monotonic() + a.wait_idle
-            while True:
-                reply = await pr.status()
-                if reply is not None or time.monotonic() >= deadline:
-                    break
-                print("status: no reply, the printer may be busy. Try again.")
-            print("status:", reply.hex(" ") if reply is not None else "no reply (send anyway)")
-        await pr.send(data, progress=lambda s, t: print(f"\r{s}/{t}", end="", flush=True))
-        print("\nsent. Wait for the printer to finish.")
+        for n, data in enumerate(jobs, start=1):
+            if not a.no_status:
+                # The first job: wait only as long as --wait-idle says, then send anyway.
+                # Later jobs: never send before the printer is idle (a full buffer hangs it).
+                limit = a.wait_idle if n == 1 else a.idle_timeout
+                reply = await _wait_idle(pr, limit, "status")
+                print("status:", reply.hex(" ") if reply is not None else "no reply")
+                if reply is None and n > 1:
+                    raise ble.PrinterError(
+                        f"printer not idle after {a.idle_timeout:.0f} s. Job {n} of {len(jobs)} "
+                        "not sent. Raise --idle-timeout or check the printer"
+                    )
+            print(f"job {n}/{len(jobs)}")
+            await pr.send(data, progress=lambda s, t: print(f"\r{s}/{t}", end="", flush=True))
+            print()
+        print("sent. Wait for the printer to finish.")
         await asyncio.sleep(a.wait)
         print(f"printer replies ({len(pr.reply_log)}):")
-        for ts, data in pr.reply_log:
-            print(f"  +{ts:6.2f}s  {data.hex(' ') or '(empty)'}")
+        for ts, d in pr.reply_log:
+            print(f"  +{ts:6.2f}s  {d.hex(' ') or '(empty)'}")
     return 0
 
 
@@ -137,6 +160,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--wait-idle", type=float, default=0.0, metavar="SEC",
                    help="ask for status again for up to SEC seconds before the send (the printer "
                         "gives no reply while it prints). Default 0: ask once and send anyway")
+    p.add_argument("--idle-timeout", type=float, default=1800.0, metavar="SEC",
+                   help="between jobs: seconds to wait for an idle printer (default 1800)")
     p.add_argument("--wait", type=float, default=5.0, help="seconds to stay connected after send, to collect replies")
     p.add_argument("-v", "--verbose", action="store_true")
     p.set_defaults(fn=_print)
@@ -144,7 +169,10 @@ def main(argv: list[str] | None = None) -> int:
     a = ap.parse_args(argv)
     try:
         if a.cmd == "encode":
-            print(_build(a).hex(" "))
+            jobs = _build(a)
+            for j in jobs:
+                print(j.hex(" "))
+            print(f"{len(jobs)} job(s): " + ", ".join(str(len(j)) for j in jobs), file=sys.stderr)
             return 0
         return asyncio.run(a.fn(a))
     except (ProtocolError, ble.PrinterError, BleakError, OSError) as e:
