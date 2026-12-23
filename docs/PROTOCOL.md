@@ -264,4 +264,15 @@ Four more test runs (54 jobs in all) and the printer screen:
   test series printed). A job with `RibbonOver` after 8 s or more printed.
 - `lmarker print` sends such a job again (`--retry`, default 3). The test for "rejected" is: `RibbonOver` in
   less than `--fail-time` seconds (default 6.5).
-- Not known: why the check fails. Maybe dirty contacts, or the cartridge model.
+- Not known: why the check fails. See the next section.
+
+### More data on the ribbon check (a.txt, 12 jobs back to back, and 6 jobs by hand)
+
+- Failed jobs ended after 3.9-5.9 s (one job 5.9 s), good jobs after 8.0 s or more. `--fail-time` is now 7 s.
+- 5 of 12 back-to-back jobs failed. By hand (10 s or more between jobs): 1 of 6. Not enough to say
+  that the time between jobs matters. `test-scripts/job_matrix.py --gap SEC` can test it.
+- `RibbonOver` after 8-9 s: the tube printed, and no `Print Over` followed in 30 s (`--ribbon-grace 30`).
+  So `RibbonOver` is a second kind of end message for a good job.
+- The cartridge has no electrical contacts. The chip is read without wires (RFID or NFC). Then a random read
+  error fits, and so does a firmware fault in the printer. A control test is open: print 12 single labels
+  with the vendor app and count the errors on the screen. If the app has them too, our job is not the cause.

@@ -154,14 +154,11 @@ async def _wait_over(
     return None
 
 
-RETRY_DELAY = 1.0  # seconds between a failed job and its retry
-
-
 async def _run_job(pr, data: bytes, n: int, total: int, a) -> None:
     """Send one job and wait for its end. Send it again when the printer rejects it.
 
     The printer checks the ribbon cartridge at the start of a job. About one job in four
-    fails this check: it ends after about 4 s with 'RibbonOver', prints nothing, and the screen
+    fails this check: it ends after 4-6 s with 'RibbonOver', prints nothing, and the screen
     says that the ribbon is invalid. A good job takes 8 s or more.
     """
     for attempt in range(a.retry + 1):
@@ -182,11 +179,11 @@ async def _run_job(pr, data: bytes, n: int, total: int, a) -> None:
             if attempt < a.retry:
                 print(f"job {n}: ended after {took:.1f} s with 'RibbonOver'. The printer rejected "
                       f"the job (ribbon check). Sending it again ({attempt + 1} of {a.retry})")
-                await asyncio.sleep(RETRY_DELAY)
+                await asyncio.sleep(a.retry_delay)
                 continue
             raise ble.PrinterError(
                 f"job {n} was rejected {a.retry + 1} times (ended after {took:.1f} s with "
-                "'RibbonOver'). Check the cartridge and its contacts"
+                "'RibbonOver'). Check that the cartridge sits right"
             )
         print(f"job {n} finished after {took:.0f} s")
         return
@@ -267,8 +264,11 @@ def main(argv: list[str] | None = None) -> int:
                    help="stop after a 'RibbonOver' message. Without it the message only gives a warning")
     p.add_argument("--retry", type=int, default=3, metavar="N",
                    help="send a job again, up to N times, when the printer rejects it (default 3)")
-    p.add_argument("--fail-time", type=float, default=6.5, metavar="SEC",
-                   help="a job that ends with 'RibbonOver' in less than SEC seconds was rejected (default 6.5)")
+    p.add_argument("--retry-delay", type=float, default=1.0, metavar="SEC",
+                   help="seconds to wait before a job is sent again (default 1)")
+    p.add_argument("--fail-time", type=float, default=7.0, metavar="SEC",
+                   help="a job that ends with 'RibbonOver' in less than SEC seconds was rejected "
+                        "(default 7). Failed jobs ended after 3.9-5.9 s, good jobs after 8.0 s or more")
     p.add_argument("--ribbon-grace", type=float, default=0.0, metavar="SEC",
                    help="after 'RibbonOver', wait SEC seconds to see if 'Print Over' follows. "
                         "It never did in the tests, so the default is 0")
