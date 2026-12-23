@@ -24,7 +24,8 @@ def _add_job_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--device", choices=sorted(DEFAULT_LEFT_RIGHT), default="320", help="320 = LK-300B")
     p.add_argument("--media", choices=sorted(MEDIA_SIZES), default="TUB", help="TUB = tube, STU = heat-shrink tube, LAB = stickers")
     p.add_argument("--size", default="3.0", help="TUB/STU: 3.0 4.0 5.0 6.0. LAB: 6 9 12 (mm)")
-    p.add_argument("--copies", type=int, default=1)
+    p.add_argument("--copies", type=int, default=1,
+                   help="copies of the whole job (default 1). Each copy gets its own lead. Use --repeat instead")
     p.add_argument("--cut", choices=sorted(CUT_MODES), default="line")
     p.add_argument("--density", type=int, default=5, help="1..15")
     p.add_argument("--word-space", type=int, default=0, help="0..20")
@@ -34,6 +35,9 @@ def _add_job_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--up-down", type=float, default=0.0)
     p.add_argument("--length", type=int, default=None, metavar="MM",
                    help="fixed label length in mm (0 = automatic). A CSV column overrides it")
+    p.add_argument("--repeat", type=int, default=None, metavar="N",
+                   help="copies of each label, printed one label after the other (1..9999). "
+                        "This is the app's repeat. A CSV column overrides it")
     p.add_argument("--text-size", type=int, choices=range(1, 7), default=None,
                    help="text size 1..6 for labels that do not set it")
     p.add_argument("--zoom", type=int, choices=[100, 50], default=100)
@@ -51,6 +55,8 @@ def _build(a: argparse.Namespace) -> bytes:
     defaults = {}
     if a.length is not None:
         defaults["length_mm"] = a.length
+    if a.repeat is not None:
+        defaults["repeat"] = a.repeat
     if a.text_size is not None:
         defaults["text_size"] = a.text_size
     return encode_job(load_labels(a.file, defaults), _settings(a))
