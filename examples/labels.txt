@@ -1,0 +1,3 @@
+# one label per line, "|" splits line 1 and line 2
+Pump P-101 | Line A
+Valve V-202

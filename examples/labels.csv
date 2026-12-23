@@ -1,0 +1,4 @@
+line1,line2,repeat,length_mm,text_size,style,orientation,serial,serial_start,serial_end
+Pump P-101,Line A,1,0,3,normal,horizontal,,,
+Valve V-202,,1,0,3,box,horizontal,,,
+Breaker Q①,,1,0,4,normal,horizontal,num,1,5
