@@ -13,6 +13,7 @@ Open client for the Lmark LK-300B label printer. Works from a laptop (Linux, mac
     lmarker inspect <ADDRESS>          # show GATT table, ask for status
     lmarker encode examples/labels.csv # show the job bytes, no printer needed
     lmarker print <ADDRESS> examples/labels.csv
+    lmarker print LK-300B examples/labels.csv   # a name works when exactly one device has it
 
 Label files:
 

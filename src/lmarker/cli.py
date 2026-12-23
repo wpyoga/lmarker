@@ -77,8 +77,15 @@ async def _scan(a) -> int:
     return 0
 
 
+async def _address(a) -> str:
+    address = await ble.resolve(a.address, a.scan_time)
+    if address != a.address:
+        print(f"printer '{a.address}' = {address}")
+    return address
+
+
 async def _inspect(a) -> int:
-    async with ble.Printer(a.address, log=print) as pr:
+    async with ble.Printer(await _address(a), log=print) as pr:
         assert pr.client is not None
         for svc in pr.client.services:
             print(f"service {svc.uuid}")
@@ -90,14 +97,39 @@ async def _inspect(a) -> int:
 
 
 async def _wait_over(pr: ble.Printer, seconds: float, what: str) -> float | None:
-    """Wait for 'Print Over'. Return the seconds waited, or None on timeout."""
+    """Wait for 'Print Over'. Return the seconds waited, or None on timeout.
+
+    Raise PrinterError when the printer sends 'RibbonOver'.
+    """
     start = time.monotonic()
     while time.monotonic() - start < seconds:
         step = min(30.0, seconds - (time.monotonic() - start))
-        if await pr.wait_print_over(step):
+        end = await pr.wait_job_end(step)
+        if end == "ribbon":
+            raise ble.PrinterError(
+                f"{what}: the printer sent 'RibbonOver'. The ribbon may be used up. "
+                "Check the printer. The next job was not sent"
+            )
+        if end == "over":
             return time.monotonic() - start
         print(f"{what}: {time.monotonic() - start:.0f} s, still waiting (Ctrl-C to stop)...")
     return None
+
+
+async def _send_protected(pr, data: bytes, progress=None) -> None:
+    """Send one job. A first Ctrl-C does not cut the job: a half job hangs the printer.
+
+    The send ends, then the interrupt goes on. A second Ctrl-C stops at once.
+    """
+    task = asyncio.ensure_future(pr.send(data, progress=progress))
+    try:
+        await asyncio.shield(task)
+    except asyncio.CancelledError:
+        print("\nCtrl-C: the send ends first, because a half job hangs the printer. "
+              "Press Ctrl-C again to force a stop.")
+        await task
+        print("The job is sent. Cancel it on the printer if you do not want it.")
+        raise
 
 
 async def _print(a) -> int:
@@ -108,7 +140,7 @@ async def _print(a) -> int:
         if a.verbose or m.startswith("<-"):
             print(("\n" if m.startswith("<-") else "") + m)
 
-    async with ble.Printer(a.address, chunk=a.chunk, ack=not a.no_ack, gap=a.gap, log=log) as pr:
+    async with ble.Printer(await _address(a), chunk=a.chunk, ack=not a.no_ack, gap=a.gap, log=log) as pr:
         if not a.no_status:
             reply = await pr.status()
             print("status:", reply.hex(" ") if reply is not None else "no reply (printer busy?)")
@@ -118,7 +150,7 @@ async def _print(a) -> int:
         for n, data in enumerate(jobs, start=1):
             pr.clear_print_over()
             print(f"job {n}/{len(jobs)}")
-            await pr.send(data, progress=lambda s, t: print(f"\r{s}/{t}", end="", flush=True))
+            await _send_protected(pr, data, lambda s, t: print(f"\r{s}/{t}", end="", flush=True))
             print()
             if n < len(jobs) or not a.no_wait:
                 # The next job waits for the end of this one. A full buffer hangs the printer.
@@ -146,7 +178,8 @@ def main(argv: list[str] | None = None) -> int:
     p.set_defaults(fn=_scan)
 
     p = sub.add_parser("inspect", help="list GATT services and ask for printer status")
-    p.add_argument("address")
+    p.add_argument("address", help="device address, or the name of one device")
+    p.add_argument("--scan-time", type=float, default=6.0, help="seconds to look for a name")
     p.set_defaults(fn=_inspect)
 
     p = sub.add_parser("encode", help="build the job and show it as hex (no printer needed)")
@@ -154,7 +187,8 @@ def main(argv: list[str] | None = None) -> int:
     p.set_defaults(fn=None)
 
     p = sub.add_parser("print", help="send the labels to the printer")
-    p.add_argument("address")
+    p.add_argument("address", help="device address, or the name of one device")
+    p.add_argument("--scan-time", type=float, default=6.0, help="seconds to look for a name")
     _add_job_args(p)
     p.add_argument("--chunk", type=int, help="force a chunk size in bytes")
     p.add_argument("--no-ack", action="store_true", help="use write-without-response")

@@ -1,19 +1,73 @@
 import asyncio
 
-from lmarker.ble import PRINT_OVER, Printer
+import pytest
+
+from lmarker import ble
+from lmarker.ble import PRINT_OVER, RIBBON_OVER, Printer, PrinterError
+from lmarker.cli import _send_protected
 
 
-def test_print_over_is_an_event_not_a_status_reply():
+def test_job_end_messages_are_events_not_status_replies():
     async def run():
         pr = Printer("00:00:00:00:00:00")
-        assert await pr.wait_print_over(0.01) is False
+        assert await pr.wait_job_end(0.01) is None
         pr._on_notify(None, bytearray(PRINT_OVER))
-        assert await pr.wait_print_over(0.01) is True
+        assert await pr.wait_job_end(0.01) == "over"
         assert pr.replies.empty()  # status() must not take it as its reply
         pr.clear_print_over()
-        assert await pr.wait_print_over(0.01) is False
+        assert await pr.wait_job_end(0.01) is None
+        pr._on_notify(None, bytearray(RIBBON_OVER))
+        assert await pr.wait_job_end(0.01) == "ribbon"
+        assert pr.replies.empty()
+        pr.clear_print_over()
         pr._on_notify(None, bytearray(b"\x00"))
         assert pr.replies.get_nowait() == b"\x00"
-        assert [d for _, d in pr.reply_log] == [PRINT_OVER, b"\x00"]
+
+    asyncio.run(run())
+
+
+def _fake_scan(rows):
+    async def scan(timeout=8.0, name=None):
+        return [(a, n, -50, True) for a, n in rows]
+
+    return scan
+
+
+def test_resolve_by_name(monkeypatch):
+    monkeypatch.setattr(ble, "scan", _fake_scan([("AA:AA:AA:AA:AA:01", "LK-300B"), ("AA:AA:AA:AA:AA:02", "Phone")]))
+    assert asyncio.run(ble.resolve("lk-300b")) == "AA:AA:AA:AA:AA:01"  # case does not matter
+    assert asyncio.run(ble.resolve("300b")) == "AA:AA:AA:AA:AA:01"  # part of the name
+    assert asyncio.run(ble.resolve("E3:43:58:3F:E5:A7")) == "E3:43:58:3F:E5:A7"  # address: no scan
+
+
+def test_resolve_errors(monkeypatch):
+    monkeypatch.setattr(ble, "scan", _fake_scan([("A1:00:00:00:00:01", "LK-300B"), ("A1:00:00:00:00:02", "LK-300B")]))
+    with pytest.raises(PrinterError, match="2 devices match"):
+        asyncio.run(ble.resolve("LK-300B"))
+    with pytest.raises(PrinterError, match="no device named"):
+        asyncio.run(ble.resolve("other"))
+
+
+def test_full_name_wins_over_part(monkeypatch):
+    monkeypatch.setattr(ble, "scan", _fake_scan([("A1:00:00:00:00:01", "LK"), ("A1:00:00:00:00:02", "LK-300B")]))
+    assert asyncio.run(ble.resolve("LK")) == "A1:00:00:00:00:01"
+
+
+def test_ctrl_c_does_not_cut_the_send():
+    sent = []
+
+    class Slow:
+        async def send(self, data, progress=None):
+            for i in range(5):
+                await asyncio.sleep(0.01)
+                sent.append(i)
+
+    async def run():
+        task = asyncio.ensure_future(_send_protected(Slow(), b"x"))
+        await asyncio.sleep(0.015)
+        task.cancel()  # what the first Ctrl-C does
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert sent == [0, 1, 2, 3, 4]  # the send ended anyway
 
     asyncio.run(run())

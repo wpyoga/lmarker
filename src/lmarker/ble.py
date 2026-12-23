@@ -12,6 +12,7 @@ Differences from the vendor app, on purpose:
 from __future__ import annotations
 
 import asyncio
+import re
 import time
 import warnings
 from typing import Callable
@@ -26,6 +27,7 @@ WRITE_UUID = "0000ffe1-0000-1000-8000-00805f9b34fb"
 NOTIFY_UUID = "0000ffe9-0000-1000-8000-00805f9b34fb"
 MAX_CHUNK = 200  # the app uses 203 - 3
 PRINT_OVER = b"Print Over"  # the printer sends this text when a job ends or is cancelled
+RIBBON_OVER = b"RibbonOver"  # probably: the ribbon is used up (not confirmed)
 
 
 class PrinterError(RuntimeError):
@@ -69,6 +71,7 @@ class Printer:
         self.reply_log: list[tuple[float, bytes]] = []  # (seconds since connect, data)
         self._t0 = time.monotonic()
         self._print_over = asyncio.Event()
+        self._ribbon_over = asyncio.Event()
 
     # -- connection -------------------------------------------------------
     async def connect(self) -> None:
@@ -158,21 +161,30 @@ class Printer:
         d = bytes(data)
         self.reply_log.append((time.monotonic() - self._t0, d))
         self.log(f"<- {d.hex(' ')}")
-        if d == PRINT_OVER:
-            self._print_over.set()  # not a status reply: keep it out of the queue
+        if d in (PRINT_OVER, RIBBON_OVER):
+            # Not a status reply: keep it out of the queue.
+            (self._print_over if d == PRINT_OVER else self._ribbon_over).set()
             return
         self.replies.put_nowait(d)
 
     def clear_print_over(self) -> None:
         self._print_over.clear()
+        self._ribbon_over.clear()
 
-    async def wait_print_over(self, timeout: float) -> bool:
-        """Wait for the 'Print Over' message. Return False on timeout."""
+    async def wait_job_end(self, timeout: float) -> str | None:
+        """Wait for a job end message. Return "over", "ribbon", or None on timeout."""
+        waiters = [
+            asyncio.ensure_future(self._print_over.wait()),
+            asyncio.ensure_future(self._ribbon_over.wait()),
+        ]
         try:
-            await asyncio.wait_for(self._print_over.wait(), timeout)
-            return True
-        except asyncio.TimeoutError:
-            return False
+            await asyncio.wait(waiters, timeout=timeout, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            for w in waiters:
+                w.cancel()
+        if self._ribbon_over.is_set():
+            return "ribbon"
+        return "over" if self._print_over.is_set() else None
 
     # -- I/O --------------------------------------------------------------
     def chunk_size(self) -> int:
@@ -216,3 +228,27 @@ class Printer:
                 f"link failed after {sent} of {len(data)} bytes. "
                 "Do not resend before you check the printer: it may hold a partial job."
             ) from e
+
+
+_MAC = re.compile(r"^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$")
+_UUID = re.compile(r"^[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$")  # macOS device id
+
+
+async def resolve(target: str, timeout: float = 6.0) -> str:
+    """Return a device address. `target` is an address, or the name of exactly one device.
+
+    A name matches in full first (any letter case). If nothing matches in full,
+    a part of the name is enough. Several matches are an error.
+    """
+    if _MAC.match(target) or _UUID.match(target):
+        return target
+    rows = await scan(timeout)
+    want = target.lower()
+    found = [r for r in rows if r[1].lower() == want] or [r for r in rows if want in r[1].lower()]
+    if len(found) == 1:
+        return found[0][0]
+    if not found:
+        names = ", ".join(sorted({r[1] for r in rows if r[1]})) or "none"
+        raise PrinterError(f"no device named {target!r} in {timeout:.0f} s. Names seen: {names}")
+    lines = "\n".join(f"  {r[0]}  {r[1]}  rssi {r[2]}" for r in found)
+    raise PrinterError(f"{len(found)} devices match {target!r}. Use an address:\n{lines}")

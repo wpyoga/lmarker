@@ -177,3 +177,14 @@ Test: labels `01`..`N`, `--repeat 2`, `--length 10`, one job each. Each label re
   The lead after the first label of a copy was 32 mm in the tests.
   The first lead of a job is longer (50 mm in the 18-job test, 51-60 mm before).
 - Hypothesis, not tested: `--left-right` sets the lead. Test: `--left-right 264` should give 10 mm less.
+
+## More printer messages and failure states
+
+- `52 69 62 62 6f 6e 4f 76 65 72` = ASCII `RibbonOver`. Seen after a job was sent, instead of `Print Over`,
+  once after a cancel on the printer and once right after a 72-byte job. The screen then showed
+  "请操作APP" (operate the app). I think it means that the ribbon is used up. Not confirmed.
+  The vendor app has no code for this message (no string `Over` in its code).
+- A job that is cut off during the send (Ctrl-C) leaves the printer on "正在处理数据..." (processing data).
+  The cancel key does not help. The job header states the total length, so the printer waits for the rest.
+  `lmarker` now finishes the send on the first Ctrl-C. No software reset is known.
+- A job larger than the limit (see above) gives the same state.
