@@ -235,3 +235,16 @@ User runs, in order. Text `ABC 123` (ASCII) and `繁体字` (Chinese, all in GB2
   only Chinese jobs do. Cause not known. Idea to test: more printed dots (denser text) give `RibbonOver`.
   Test file `examples/dense.txt` (`W#W#W#`) and `test-scripts/job_matrix.py`.
 - After `RibbonOver` no `Print Over` followed within 5 s (`--ribbon-grace`, 3 runs).
+
+### Update: matrix test (12 jobs, new cartridge) and old cartridge
+
+- Old cartridge (LM312B body, LM33B(C) ribbon grafted): `ABC 123` x2 and `a` all ended with `RibbonOver`,
+  all printed. So `RibbonOver` also shows a used-up ribbon counter.
+- New cartridge, order: single, chinese3, dense, repeated 4 times:
+  `PO RO RO PO PO PO RO PO RO RO RO RO` (PO = Print Over, RO = RibbonOver).
+  ASCII jobs gave `RibbonOver` too (single 2 of 4, dense 3 of 4, Chinese 2 of 4). The same job gives
+  both messages. **So the earlier idea "only Chinese gives RibbonOver" is wrong.**
+- The only 4 s job in the matrix (#11) was Chinese, and it did not print. All four 4 s jobs seen so far
+  (chinese2, chinese3 x3) are Chinese. No ASCII job (13 runs) was fast. Not proven: 4 of about 24 Chinese runs.
+- Ideas for the fast failure: the Chinese text is as long as the label (about 19-20 mm at size 3 for 3 characters),
+  so a longer `--length` may help; or a problem of the printer with Chinese glyphs.
