@@ -88,3 +88,14 @@ def test_load_text_and_csv(tmp_path):
     c.write_text("line1,line2,repeat\nA,B,3\nC,,\n", encoding="utf-8")
     labels = load_labels(c)
     assert labels[0].repeat == 3 and labels[1].repeat == 1
+
+
+def test_load_defaults(tmp_path):
+    t = tmp_path / "a.txt"
+    t.write_text("One\n")
+    assert load_labels(t, {"length_mm": 40})[0].length_mm == 40
+    c = tmp_path / "a.csv"
+    c.write_text("line1,length_mm\nA,\nB,25\n", encoding="utf-8")
+    labels = load_labels(c, {"length_mm": 40, "text_size": 2})
+    assert [x.length_mm for x in labels] == [40, 25]
+    assert labels[0].text_size == 2

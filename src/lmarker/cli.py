@@ -32,6 +32,10 @@ def _add_job_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--left-right", type=int, default=None)
     p.add_argument("--media-adjust", type=float, default=0.0)
     p.add_argument("--up-down", type=float, default=0.0)
+    p.add_argument("--length", type=int, default=None, metavar="MM",
+                   help="fixed label length in mm (0 = automatic). A CSV column overrides it")
+    p.add_argument("--text-size", type=int, choices=range(1, 7), default=None,
+                   help="text size 1..6 for labels that do not set it")
     p.add_argument("--zoom", type=int, choices=[100, 50], default=100)
 
 
@@ -44,7 +48,12 @@ def _settings(a: argparse.Namespace) -> Settings:
 
 
 def _build(a: argparse.Namespace) -> bytes:
-    return encode_job(load_labels(a.file), _settings(a))
+    defaults = {}
+    if a.length is not None:
+        defaults["length_mm"] = a.length
+    if a.text_size is not None:
+        defaults["text_size"] = a.text_size
+    return encode_job(load_labels(a.file, defaults), _settings(a))
 
 
 async def _scan(a) -> int:
