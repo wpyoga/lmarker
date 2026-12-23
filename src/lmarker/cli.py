@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import sys
+import time
 
 from bleak.exc import BleakError
 
@@ -93,8 +94,13 @@ async def _print(a) -> int:
 
     async with ble.Printer(a.address, chunk=a.chunk, ack=not a.no_ack, gap=a.gap, log=log) as pr:
         if not a.no_status:
-            reply = await pr.status()
-            print("status:", reply.hex(" ") if reply is not None else "no reply (continue)")
+            deadline = time.monotonic() + a.wait_idle
+            while True:
+                reply = await pr.status()
+                if reply is not None or time.monotonic() >= deadline:
+                    break
+                print("status: no reply, the printer may be busy. Try again.")
+            print("status:", reply.hex(" ") if reply is not None else "no reply (send anyway)")
         await pr.send(data, progress=lambda s, t: print(f"\r{s}/{t}", end="", flush=True))
         print("\nsent. Wait for the printer to finish.")
         await asyncio.sleep(a.wait)
@@ -128,6 +134,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--no-ack", action="store_true", help="use write-without-response")
     p.add_argument("--gap", type=float, default=0.05, help="delay between chunks with --no-ack")
     p.add_argument("--no-status", action="store_true", help="skip the status request")
+    p.add_argument("--wait-idle", type=float, default=0.0, metavar="SEC",
+                   help="ask for status again for up to SEC seconds before the send (the printer "
+                        "gives no reply while it prints). Default 0: ask once and send anyway")
     p.add_argument("--wait", type=float, default=5.0, help="seconds to stay connected after send, to collect replies")
     p.add_argument("-v", "--verbose", action="store_true")
     p.set_defaults(fn=_print)
