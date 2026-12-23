@@ -47,6 +47,7 @@ class Settings:
     length_adjust: float = 0.0  # percent, -20..20 ("bushSetting" in the app)
     up_down: float = 0.0  # "printUpDownSetting" in the app
     zoom: Literal[100, 50] = 100
+    strict_text: bool = True  # refuse characters that the vendor app refuses
 
 
 @dataclass
@@ -67,10 +68,51 @@ class Label:
 _SERIAL_BYTE = {"num": 18, "num3": 20, "A": 22, "a": 24}
 
 
-def encode_text(text: str, serial: str = "none") -> bytes:
-    """Encode label text: ASCII as is, CJK as GBK, serial mark as a control byte."""
+# The vendor app accepts only these characters (regex "Expression_tagContent"):
+# ASCII 0x20..0x7E without the backtick, Chinese characters U+4E00..U+9FA5, the symbol
+# range U+E001..U+E059, and the serial mark. A character outside this set (for example a
+# full-width plus, U+FF0B) made the printer hang on "正在打印中..." (printing) in a test.
+_ASCII_OK = frozenset(chr(c) for c in range(0x20, 0x7F)) - {"`"}
+
+
+def _describe(ch: str) -> str:
+    return f"U+{ord(ch):04X} {ch!r}"
+
+
+def _check_char(ch: str) -> None:
+    """Raise ProtocolError when the vendor app would refuse the character."""
+    if ch in _ASCII_OK:
+        return
+    if "\u4e00" <= ch <= "\u9fa5":
+        try:
+            ch.encode("gb2312")
+        except UnicodeEncodeError:
+            raise ProtocolError(
+                f"{_describe(ch)} is not in GB2312. The printer font probably has only GB2312, so it "
+                "prints a wrong character. Use the simplified form of the character"
+            ) from None
+        return
+    hint = ""
+    if "\uff01" <= ch <= "\uff5e":
+        hint = f" Use the half-width form {chr(ord(ch) - 0xFEE0)!r}."
+    elif ch == "\u3000":
+        hint = " Use a normal space."
+    raise ProtocolError(
+        f"{_describe(ch)}: the vendor app does not allow this character, and it can hang the printer."
+        f"{hint} Allowed: ASCII letters, digits and symbols (no backtick), and Chinese characters "
+        "that are in GB2312. Option --unsafe-text sends it anyway"
+    )
+
+
+def encode_text(text: str, serial: str = "none", strict: bool = True) -> bytes:
+    """Encode label text: ASCII as is, Chinese as GBK, serial mark as a control byte.
+
+    With `strict` the function refuses characters that the vendor app refuses.
+    """
     out = bytearray()
     for ch in text:
+        if strict and ch != SERIAL_MARK and ch not in ("\u2191", "\u2193"):
+            _check_char(ch)
         if ch == SERIAL_MARK:
             if serial == "none":
                 raise ProtocolError("serial mark used but serial type is 'none'")
@@ -199,8 +241,11 @@ def _encode_label(lb: Label, s: Settings) -> bytes:
     if has_order and SERIAL_MARK not in lb.line1 + lb.line2:
         raise ProtocolError(f"serial set but {SERIAL_MARK!r} is not in the text")
 
-    b1 = encode_text(lb.line1, lb.serial)
-    b2 = encode_text(lb.line2, lb.serial)
+    try:
+        b1 = encode_text(lb.line1, lb.serial, s.strict_text)
+        b2 = encode_text(lb.line2, lb.serial, s.strict_text)
+    except ProtocolError as e:
+        raise ProtocolError(f"label {lb.line1!r}: {e}") from None
     two = len(b2) > 0
     n_chinese = len(_CJK.findall(lb.line1)) + len(_CJK.findall(lb.line2))
     auto_len = lb.length_mm == 0

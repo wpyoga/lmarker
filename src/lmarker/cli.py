@@ -55,6 +55,8 @@ def _add_job_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--max-job-bytes", type=int, default=DEFAULT_MAX_JOB_BYTES, metavar="N",
                    help="split the labels into several jobs of at most N bytes (default 16000; "
                         "the vendor app uses 10000; 0 = never split). A job above 16384 bytes hangs the printer")
+    p.add_argument("--unsafe-text", action="store_true",
+                   help="send characters that the vendor app refuses. They can hang the printer")
     p.add_argument("--zoom", type=int, choices=[100, 50], default=100)
 
 
@@ -67,7 +69,7 @@ def _settings(a: argparse.Namespace) -> Settings:
     return Settings(
         device=a.device, media=a.media, size=a.size, copies=a.copies, cut=a.cut,
         density=a.density, word_space=a.word_space, align=a.align,
-        cut_offset=cut_offset, length_adjust=a.length_adjust, up_down=a.up_down, zoom=a.zoom,
+        cut_offset=cut_offset, length_adjust=a.length_adjust, up_down=a.up_down, zoom=a.zoom, strict_text=not a.unsafe_text,
     )
 
 
@@ -121,7 +123,7 @@ def _show(d: bytes) -> str:
 
 
 async def _wait_over(
-    pr: ble.Printer, seconds: float, what: str, stop_on_ribbon: bool = False
+    pr: ble.Printer, seconds: float, what: str, stop_on_ribbon: bool = False, grace: float = 0.0
 ) -> float | None:
     """Wait for the end of a job. Return the seconds waited, or None on timeout.
 
@@ -137,8 +139,15 @@ async def _wait_over(
                 raise ble.PrinterError(
                     f"{what}: the printer sent 'RibbonOver'. The next job was not sent"
                 )
-            print(f"{what}: the printer sent 'RibbonOver' (ribbon or cartridge counter used up)")
-            return time.monotonic() - start
+            print(f"{what}: the printer sent 'RibbonOver'")
+            took = time.monotonic() - start
+            if grace > 0:
+                t0 = time.monotonic()
+                if await pr.wait_print_over(grace):
+                    print(f"{what}: 'Print Over' followed after {time.monotonic() - t0:.1f} s")
+                else:
+                    print(f"{what}: no 'Print Over' in {grace:.0f} s after 'RibbonOver'")
+            return took
         if end == "over":
             return time.monotonic() - start
         print(f"{what}: {time.monotonic() - start:.0f} s, still waiting (Ctrl-C to stop)...")
@@ -183,7 +192,7 @@ async def _print(a) -> int:
             print()
             if n < len(jobs) or not a.no_wait:
                 # The next job waits for the end of this one. A full buffer hangs the printer.
-                took = await _wait_over(pr, a.idle_timeout, f"job {n}", a.stop_on_ribbon_over)
+                took = await _wait_over(pr, a.idle_timeout, f"job {n}", a.stop_on_ribbon_over, a.ribbon_grace)
                 if took is None:
                     raise ble.PrinterError(
                         f"no 'Print Over' after {a.idle_timeout:.0f} s. Job {n} of {len(jobs)} "
@@ -229,6 +238,8 @@ def main(argv: list[str] | None = None) -> int:
                    help="seconds to wait for 'Print Over' after each job (default 1800)")
     p.add_argument("--stop-on-ribbon-over", action="store_true",
                    help="stop after a 'RibbonOver' message. Without it the message only gives a warning")
+    p.add_argument("--ribbon-grace", type=float, default=5.0, metavar="SEC",
+                   help="after 'RibbonOver', wait SEC seconds to see if 'Print Over' follows (default 5)")
     p.add_argument("--no-wait", action="store_true",
                    help="do not wait for 'Print Over' after the last job")
     p.add_argument("-v", "--verbose", action="store_true")

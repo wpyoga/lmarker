@@ -171,6 +171,14 @@ class Printer:
         self._print_over.clear()
         self._ribbon_over.clear()
 
+    async def wait_print_over(self, timeout: float) -> bool:
+        """Wait only for 'Print Over' (also after 'RibbonOver'). False on timeout."""
+        try:
+            await asyncio.wait_for(self._print_over.wait(), timeout)
+            return True
+        except asyncio.TimeoutError:
+            return False
+
     async def wait_job_end(self, timeout: float) -> str | None:
         """Wait for a job end message. Return "over", "ribbon", or None on timeout."""
         waiters = [

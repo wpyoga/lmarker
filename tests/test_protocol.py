@@ -129,3 +129,21 @@ def test_calibration_ranges():
     job = encode_job([Label("A")], Settings(length_adjust=-10, up_down=1.5, cut_offset=264))
     assert job[11] == 10 and job[12] == 45
     assert int.from_bytes(job[9:11], "big") == 264
+
+
+def test_text_rules_follow_the_vendor_app():
+    ok = "CTR.RUN+ \u4e2d\u6587 a~z {}|"
+    assert encode_job([Label(ok)], Settings())
+    for bad, word in (
+        ("A\uff0bB", "half-width form '\\+'"),
+        ("A\u3000B", "normal space"),
+        ("a`b", "does not allow"),
+        ("\u611b", "GB2312"),
+        ("\u3002", "does not allow"),
+    ):
+        with pytest.raises(ProtocolError, match=word) as e:
+            encode_job([Label(bad)], Settings())
+        assert "label" in str(e.value)
+    # --unsafe-text lets the character through, as GBK
+    job = encode_job([Label("CTR\uff0b")], Settings(strict_text=False))
+    assert "\uff0b".encode("gbk") in job

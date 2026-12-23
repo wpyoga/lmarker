@@ -206,3 +206,22 @@ Names are from the app's resource strings (Chinese text in brackets). Results ar
   `--length`, `--align`, or the three values above. No job value for the handle is known.
 - `--copies N` prints the whole set N times, with a handle for each set. `--repeat-each N`
   prints each label N times in a row, with one handle.
+
+## Text and fonts
+
+- The vendor app accepts only: ASCII 0x20..0x7E without the backtick, Chinese characters U+4E00..U+9FA5,
+  symbols U+E001..U+E059 (electrical symbols), and the serial mark. The message "The characters only
+  supports half width" shows this. `lmarker` refuses all other characters unless `--unsafe-text` is set.
+- Test: a label with the full-width plus U+FF0B (GBK `A3 AB`) made the printer hang on "正在打印中..." (printing).
+  A normal `+` prints. There is no full-width form in the allowed set. Use the ASCII symbol.
+- Simplified Chinese prints. Traditional Chinese prints wrong characters. Probable cause: the printer font
+  has only GB2312, and the app sends GBK. `lmarker` refuses a character that is not in GB2312.
+- The app has no command for fonts or bitmaps. The only text options are style (`N`, `L`, `F`) and size 1-6.
+  No way to load a font is known.
+
+## RibbonOver and Print Over (new cartridge LM31B(C), job of one label)
+
+- The same job gave `RibbonOver` on some runs and `Print Over` on other runs (about one in two at first).
+  So `RibbonOver` does not depend on the cartridge counter alone. The cause is not known.
+- Test: `--ribbon-grace SEC` waits after `RibbonOver` to see if `Print Over` follows. Not yet tested.
+- At least one job in a series printed nothing. Which message came with it is not known.

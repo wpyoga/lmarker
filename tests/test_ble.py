@@ -77,6 +77,9 @@ class _Ribbon:
     async def wait_job_end(self, timeout):
         return "ribbon"
 
+    async def wait_print_over(self, timeout):
+        return False
+
 
 def test_ribbon_over_is_a_warning_by_default():
     assert asyncio.run(_wait_over(_Ribbon(), 5, "job 1")) is not None
@@ -89,3 +92,14 @@ def test_show_messages():
     assert _show(b"\x00") == "00"
     assert _show(b"") == ""
     assert _show(b"\xff\x01") == "ff 01"
+
+
+def test_ribbon_grace_sees_print_over(capsys):
+    class Both(_Ribbon):
+        async def wait_print_over(self, timeout):
+            return True
+
+    asyncio.run(_wait_over(Both(), 5, "job 1", grace=2))
+    assert "'Print Over' followed" in capsys.readouterr().out
+    asyncio.run(_wait_over(_Ribbon(), 5, "job 1", grace=2))
+    assert "no 'Print Over'" in capsys.readouterr().out
