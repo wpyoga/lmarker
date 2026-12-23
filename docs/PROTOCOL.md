@@ -219,9 +219,19 @@ Names are from the app's resource strings (Chinese text in brackets). Results ar
 - The app has no command for fonts or bitmaps. The only text options are style (`N`, `L`, `F`) and size 1-6.
   No way to load a font is known.
 
-## RibbonOver and Print Over (new cartridge LM31B(C), job of one label)
+## RibbonOver and Print Over (new cartridge LM31B(C), jobs of one label)
 
-- The same job gave `RibbonOver` on some runs and `Print Over` on other runs (about one in two at first).
-  So `RibbonOver` does not depend on the cartridge counter alone. The cause is not known.
-- Test: `--ribbon-grace SEC` waits after `RibbonOver` to see if `Print Over` follows. Not yet tested.
-- At least one job in a series printed nothing. Which message came with it is not known.
+User runs, in order. Text `ABC 123` (ASCII) and `繁体字` (Chinese, all in GB2312).
+
+| Text | Print Over | RibbonOver | Of the RibbonOver runs: 4 s | 8-12 s |
+|---|---|---|---|---|
+| ASCII | 5 | 0 | 0 | 0 |
+| Chinese | 9 | 10 | 3 | 7 |
+
+- Normal jobs take 8 s or more. Three jobs ended after **4 s**. All three ended with `RibbonOver` and
+  (two certain, one probable) the tube was not printed.
+- `RibbonOver` after 8 s or more: the label was printed (user report).
+- With the old cartridge (counter used up), ASCII jobs also ended with `RibbonOver`. With the new cartridge,
+  only Chinese jobs do. Cause not known. Idea to test: more printed dots (denser text) give `RibbonOver`.
+  Test file `examples/dense.txt` (`W#W#W#`) and `test-scripts/job_matrix.py`.
+- After `RibbonOver` no `Print Over` followed within 5 s (`--ribbon-grace`, 3 runs).
