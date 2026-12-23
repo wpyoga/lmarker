@@ -1,0 +1,90 @@
+import pytest
+
+from lmarker.labels import load_labels
+from lmarker.protocol import Label, ProtocolError, Settings, encode_job
+
+
+def test_header_and_trailer():
+    job = encode_job([Label("AB")], Settings())
+    assert job[0] == 0x02 and job[1] == ord("A")
+    assert int.from_bytes(job[2:4], "big") == len(job)
+    assert job[-1] == ord("E")
+    assert job[4] == 1  # copies
+    assert job[5] == ord("C")  # half cut
+    assert job[6] == 5  # density
+    assert job[8] == 0  # centered
+    assert int.from_bytes(job[9:11], "big") == 384  # 300B horizontal offset
+    assert job[11] == 20 and job[12] == 30
+
+
+def test_density_above_nine_gets_offset():
+    assert encode_job([Label("A")], Settings(density=10))[6] == 17
+    assert encode_job([Label("A")], Settings(density=9))[6] == 9
+
+
+def test_item_layout_single_line():
+    job = encode_job([Label("AB", text_size=3)], Settings())
+    item = job[13:-1]
+    assert item[:7] == bytes([0, 0, 0, 0, 0, 0, 0])  # no serial, one line
+    assert item[10] == 1  # automatic length
+    assert item[12] == 0  # no Chinese
+    assert item[13] == ord("N")
+    assert item[14:17] == b"LAB"
+    assert item[18:22] == b"Au\x00\x00"
+    assert item[22] == ord("1")  # 12 mm tape
+    assert item[-2:] == b"AB"
+    assert item[-3] == 0  # separator before content
+    # tail after the length byte: 4 option bytes, 4 repeat digits, 0, 3 + 0 + 3 + 0, 2 text bytes
+    assert item[len(item) - 20] == 2
+
+
+def test_two_lines_use_1a_separator():
+    job = encode_job([Label("AB", "CD")], Settings())
+    assert job.endswith(b"AB\x1aCDE")
+
+
+def test_chinese_is_gbk_and_counted():
+    job = encode_job([Label("中")], Settings())
+    assert "中".encode("gbk") in job
+    item = job[13:-1]
+    assert item[12] == 1
+
+
+def test_fixed_length_and_repeat():
+    job = encode_job([Label("A", length_mm=40, repeat=7)], Settings())
+    item = job[13:-1]
+    assert item[10] == 0
+    assert item[18:22] == b"40\x00\x00"
+    assert b"0007" in item
+    assert (40 * 12).to_bytes(2, "big") in item
+
+
+def test_serial_mark():
+    lb = Label("Q①", serial="num", serial_start=1, serial_end=5)
+    job = encode_job([lb], Settings())
+    assert b"Q\x12" in job
+    assert job.count(b"1\x00\x00\x005\x00\x00\x00") == 1
+
+
+def test_serial_without_mark_fails():
+    with pytest.raises(ProtocolError):
+        encode_job([Label("Q", serial="num")], Settings())
+
+
+def test_bad_values():
+    with pytest.raises(ProtocolError):
+        encode_job([Label("A", text_size=9)], Settings())
+    with pytest.raises(ProtocolError):
+        encode_job([Label("A")], Settings(size="7"))
+    with pytest.raises(ProtocolError):
+        encode_job([], Settings())
+
+
+def test_load_text_and_csv(tmp_path):
+    t = tmp_path / "a.txt"
+    t.write_text("# note\nOne | Two\nThree\n")
+    assert [(x.line1, x.line2) for x in load_labels(t)] == [("One", "Two"), ("Three", "")]
+    c = tmp_path / "a.csv"
+    c.write_text("line1,line2,repeat\nA,B,3\nC,,\n", encoding="utf-8")
+    labels = load_labels(c)
+    assert labels[0].repeat == 3 and labels[1].repeat == 1
