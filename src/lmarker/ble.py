@@ -12,6 +12,8 @@ Differences from the vendor app, on purpose:
 from __future__ import annotations
 
 import asyncio
+import time
+import warnings
 from typing import Callable
 
 from bleak import BleakClient, BleakScanner
@@ -63,6 +65,8 @@ class Printer:
         self.client: BleakClient | None = None
         self.write_char: BleakGATTCharacteristic | None = None
         self.replies: asyncio.Queue[bytes] = asyncio.Queue()
+        self.reply_log: list[tuple[float, bytes]] = []  # (seconds since connect, data)
+        self._t0 = time.monotonic()
 
     # -- connection -------------------------------------------------------
     async def connect(self) -> None:
@@ -72,6 +76,8 @@ class Printer:
             try:
                 await client.connect()
                 self.client = client
+                self._t0 = time.monotonic()
+                await self._acquire_mtu()
                 self._pick_characteristics()
                 await self._subscribe()
                 self.log(f"connected, MTU {client.mtu_size}, chunk {self.chunk_size()}")
@@ -99,6 +105,17 @@ class Printer:
 
     async def __aexit__(self, *exc) -> None:
         await self.disconnect()
+
+    async def _acquire_mtu(self) -> None:
+        """BlueZ only reports the real MTU after this call. Other platforms do not need it."""
+        assert self.client is not None
+        acquire = getattr(getattr(self.client, "_backend", None), "_acquire_mtu", None)
+        if acquire is None:
+            return
+        try:
+            await acquire()
+        except Exception as e:  # noqa: BLE001 - keep the default MTU
+            self.log(f"could not read MTU ({e}); using 23")
 
     def _pick_characteristics(self) -> None:
         assert self.client is not None
@@ -136,15 +153,19 @@ class Printer:
                 self.log(f"notifications on {c.uuid[4:8].upper()}")
 
     def _on_notify(self, _char, data: bytearray) -> None:
-        self.log(f"<- {bytes(data).hex(' ')}")
-        self.replies.put_nowait(bytes(data))
+        d = bytes(data)
+        self.reply_log.append((time.monotonic() - self._t0, d))
+        self.log(f"<- {d.hex(' ')}")
+        self.replies.put_nowait(d)
 
     # -- I/O --------------------------------------------------------------
     def chunk_size(self) -> int:
         if self.chunk_override:
             return self.chunk_override
         assert self.client is not None
-        mtu = getattr(self.client, "mtu_size", 23) or 23
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            mtu = getattr(self.client, "mtu_size", 23) or 23
         return max(20, min(MAX_CHUNK, mtu - 3))
 
     async def status(self, timeout: float = 3.0) -> bytes | None:

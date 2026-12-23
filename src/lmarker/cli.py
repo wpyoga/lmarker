@@ -22,10 +22,10 @@ from .protocol import (
 def _add_job_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("file", help="labels file: .csv (see examples/) or .txt (one label per line)")
     p.add_argument("--device", choices=sorted(DEFAULT_LEFT_RIGHT), default="320", help="320 = LK-300B")
-    p.add_argument("--media", choices=sorted(MEDIA_SIZES), default="LAB", help="LAB = sticker labels")
-    p.add_argument("--size", default="12", help="LAB: 6, 9, 12 (mm)")
+    p.add_argument("--media", choices=sorted(MEDIA_SIZES), default="TUB", help="TUB = tube, STU = heat-shrink tube, LAB = stickers")
+    p.add_argument("--size", default="3.0", help="TUB/STU: 3.0 4.0 5.0 6.0. LAB: 6 9 12 (mm)")
     p.add_argument("--copies", type=int, default=1)
-    p.add_argument("--cut", choices=sorted(CUT_MODES), default="half")
+    p.add_argument("--cut", choices=sorted(CUT_MODES), default="line")
     p.add_argument("--density", type=int, default=5, help="1..15")
     p.add_argument("--word-space", type=int, default=0, help="0..20")
     p.add_argument("--align", choices=["left", "center"], default="center")
@@ -72,15 +72,20 @@ async def _inspect(a) -> int:
 async def _print(a) -> int:
     data = _build(a)
     print(f"job: {len(data)} bytes")
-    async with ble.Printer(
-        a.address, chunk=a.chunk, ack=not a.no_ack, gap=a.gap, log=print if a.verbose else (lambda m: None)
-    ) as pr:
+    def log(m: str) -> None:
+        if a.verbose or m.startswith("<-"):
+            print(("\n" if m.startswith("<-") else "") + m)
+
+    async with ble.Printer(a.address, chunk=a.chunk, ack=not a.no_ack, gap=a.gap, log=log) as pr:
         if not a.no_status:
             reply = await pr.status()
             print("status:", reply.hex(" ") if reply is not None else "no reply (continue)")
         await pr.send(data, progress=lambda s, t: print(f"\r{s}/{t}", end="", flush=True))
         print("\nsent. Wait for the printer to finish.")
         await asyncio.sleep(a.wait)
+        print(f"printer replies ({len(pr.reply_log)}):")
+        for ts, data in pr.reply_log:
+            print(f"  +{ts:6.2f}s  {data.hex(' ') or '(empty)'}")
     return 0
 
 
@@ -108,7 +113,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--no-ack", action="store_true", help="use write-without-response")
     p.add_argument("--gap", type=float, default=0.05, help="delay between chunks with --no-ack")
     p.add_argument("--no-status", action="store_true", help="skip the status request")
-    p.add_argument("--wait", type=float, default=2.0, help="seconds to stay connected after send")
+    p.add_argument("--wait", type=float, default=5.0, help="seconds to stay connected after send, to collect replies")
     p.add_argument("-v", "--verbose", action="store_true")
     p.set_defaults(fn=_print)
 

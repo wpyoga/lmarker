@@ -10,7 +10,7 @@ def test_header_and_trailer():
     assert int.from_bytes(job[2:4], "big") == len(job)
     assert job[-1] == ord("E")
     assert job[4] == 1  # copies
-    assert job[5] == ord("C")  # half cut
+    assert job[5] == ord("L")  # split line (app default)
     assert job[6] == 5  # density
     assert job[8] == 0  # centered
     assert int.from_bytes(job[9:11], "big") == 384  # 300B horizontal offset
@@ -23,7 +23,7 @@ def test_density_above_nine_gets_offset():
 
 
 def test_item_layout_single_line():
-    job = encode_job([Label("AB", text_size=3)], Settings())
+    job = encode_job([Label("AB", text_size=3)], Settings(media="LAB", size="12"))
     item = job[13:-1]
     assert item[:7] == bytes([0, 0, 0, 0, 0, 0, 0])  # no serial, one line
     assert item[10] == 1  # automatic length

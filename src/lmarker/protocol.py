@@ -35,10 +35,10 @@ class Settings:
     """Settings shared by all labels in one job."""
 
     device: Literal["280", "320"] = "320"
-    media: Literal["LAB", "TUB", "STU"] = "LAB"
-    size: str = "12"  # LAB: 6, 9, 12 (mm). TUB/STU: 3.0 .. 6.0
+    media: Literal["LAB", "TUB", "STU"] = "TUB"  # app default for the 300B
+    size: str = "3.0"  # LAB: 6, 9, 12 (mm). TUB/STU: 3.0 .. 6.0
     copies: int = 1  # whole-job print count (header byte 4)
-    cut: Literal["half", "line", "none"] = "half"
+    cut: Literal["half", "line", "none"] = "line"  # app default
     density: int = 5  # 1..15
     word_space: int = 0  # 0..20
     align: Literal["left", "center"] = "center"
