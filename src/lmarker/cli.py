@@ -16,7 +16,7 @@ from .protocol import (
     MEDIA_SIZES,
     ProtocolError,
     Settings,
-    APP_MAX_JOB_BYTES,
+    DEFAULT_MAX_JOB_BYTES,
     split_jobs,
 )
 
@@ -42,9 +42,9 @@ def _add_job_args(p: argparse.ArgumentParser) -> None:
                         "This is the app's repeat. A CSV column overrides it")
     p.add_argument("--text-size", type=int, choices=range(1, 7), default=None,
                    help="text size 1..6 for labels that do not set it")
-    p.add_argument("--max-job-bytes", type=int, default=APP_MAX_JOB_BYTES, metavar="N",
-                   help="split the labels into several jobs of at most N bytes (default 10000, "
-                        "the vendor app limit; 0 = never split). A longer job can hang the printer")
+    p.add_argument("--max-job-bytes", type=int, default=DEFAULT_MAX_JOB_BYTES, metavar="N",
+                   help="split the labels into several jobs of at most N bytes (default 16000; "
+                        "the vendor app uses 10000; 0 = never split). A job above 16384 bytes hangs the printer")
     p.add_argument("--zoom", type=int, choices=[100, 50], default=100)
 
 
@@ -89,47 +89,50 @@ async def _inspect(a) -> int:
     return 0
 
 
-async def _wait_idle(pr: ble.Printer, seconds: float, what: str) -> bytes | None:
-    """Ask for the status until the printer replies, or until `seconds` have passed."""
-    deadline = time.monotonic() + seconds
-    while True:
-        reply = await pr.status()
-        if reply is not None or time.monotonic() >= deadline:
-            return reply
-        print(f"{what}: no reply, the printer may be busy...")
+async def _wait_over(pr: ble.Printer, seconds: float, what: str) -> float | None:
+    """Wait for 'Print Over'. Return the seconds waited, or None on timeout."""
+    start = time.monotonic()
+    while time.monotonic() - start < seconds:
+        step = min(30.0, seconds - (time.monotonic() - start))
+        if await pr.wait_print_over(step):
+            return time.monotonic() - start
+        print(f"{what}: {time.monotonic() - start:.0f} s, still waiting (Ctrl-C to stop)...")
+    return None
 
 
 async def _print(a) -> int:
     jobs = _build(a)
     print(f"{len(jobs)} job(s): " + ", ".join(f"{len(j)} bytes" for j in jobs))
-    if len(jobs) > 1 and a.no_status:
-        raise ble.PrinterError("several jobs need the status request to wait between them")
 
     def log(m: str) -> None:
         if a.verbose or m.startswith("<-"):
             print(("\n" if m.startswith("<-") else "") + m)
 
     async with ble.Printer(a.address, chunk=a.chunk, ack=not a.no_ack, gap=a.gap, log=log) as pr:
+        if not a.no_status:
+            reply = await pr.status()
+            print("status:", reply.hex(" ") if reply is not None else "no reply (printer busy?)")
+            if reply is None and a.wait_idle > 0:
+                if await _wait_over(pr, a.wait_idle, "busy") is None:
+                    print("warning: still busy. The job is sent anyway.")
         for n, data in enumerate(jobs, start=1):
-            if not a.no_status:
-                # The first job: wait only as long as --wait-idle says, then send anyway.
-                # Later jobs: never send before the printer is idle (a full buffer hangs it).
-                limit = a.wait_idle if n == 1 else a.idle_timeout
-                reply = await _wait_idle(pr, limit, "status")
-                print("status:", reply.hex(" ") if reply is not None else "no reply")
-                if reply is None and n > 1:
-                    raise ble.PrinterError(
-                        f"printer not idle after {a.idle_timeout:.0f} s. Job {n} of {len(jobs)} "
-                        "not sent. Raise --idle-timeout or check the printer"
-                    )
+            pr.clear_print_over()
             print(f"job {n}/{len(jobs)}")
             await pr.send(data, progress=lambda s, t: print(f"\r{s}/{t}", end="", flush=True))
             print()
-        print("sent. Wait for the printer to finish.")
-        await asyncio.sleep(a.wait)
-        print(f"printer replies ({len(pr.reply_log)}):")
+            if n < len(jobs) or not a.no_wait:
+                # The next job waits for the end of this one. A full buffer hangs the printer.
+                took = await _wait_over(pr, a.idle_timeout, f"job {n}")
+                if took is None:
+                    raise ble.PrinterError(
+                        f"no 'Print Over' after {a.idle_timeout:.0f} s. Job {n} of {len(jobs)} "
+                        "may be stuck. The next job was not sent. Check the printer"
+                    )
+                print(f"job {n} finished after {took:.0f} s")
+        print(f"printer messages ({len(pr.reply_log)}):")
         for ts, d in pr.reply_log:
-            print(f"  +{ts:6.2f}s  {d.hex(' ') or '(empty)'}")
+            shown = d.decode("ascii") if d.isascii() and d.isprintable() else d.hex(" ")
+            print(f"  +{ts:6.2f}s  {shown or '(empty)'}")
     return 0
 
 
@@ -158,11 +161,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--gap", type=float, default=0.05, help="delay between chunks with --no-ack")
     p.add_argument("--no-status", action="store_true", help="skip the status request")
     p.add_argument("--wait-idle", type=float, default=0.0, metavar="SEC",
-                   help="ask for status again for up to SEC seconds before the send (the printer "
-                        "gives no reply while it prints). Default 0: ask once and send anyway")
+                   help="when the printer is busy at the start, wait up to SEC seconds for 'Print Over' "
+                        "before the send. Default 0: send anyway")
     p.add_argument("--idle-timeout", type=float, default=1800.0, metavar="SEC",
-                   help="between jobs: seconds to wait for an idle printer (default 1800)")
-    p.add_argument("--wait", type=float, default=5.0, help="seconds to stay connected after send, to collect replies")
+                   help="seconds to wait for 'Print Over' after each job (default 1800)")
+    p.add_argument("--no-wait", action="store_true",
+                   help="do not wait for 'Print Over' after the last job")
     p.add_argument("-v", "--verbose", action="store_true")
     p.set_defaults(fn=_print)
 

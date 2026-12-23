@@ -25,6 +25,7 @@ SERVICE_UUID = "0000ffe0-0000-1000-8000-00805f9b34fb"
 WRITE_UUID = "0000ffe1-0000-1000-8000-00805f9b34fb"
 NOTIFY_UUID = "0000ffe9-0000-1000-8000-00805f9b34fb"
 MAX_CHUNK = 200  # the app uses 203 - 3
+PRINT_OVER = b"Print Over"  # the printer sends this text when a job ends or is cancelled
 
 
 class PrinterError(RuntimeError):
@@ -67,6 +68,7 @@ class Printer:
         self.replies: asyncio.Queue[bytes] = asyncio.Queue()
         self.reply_log: list[tuple[float, bytes]] = []  # (seconds since connect, data)
         self._t0 = time.monotonic()
+        self._print_over = asyncio.Event()
 
     # -- connection -------------------------------------------------------
     async def connect(self) -> None:
@@ -156,7 +158,21 @@ class Printer:
         d = bytes(data)
         self.reply_log.append((time.monotonic() - self._t0, d))
         self.log(f"<- {d.hex(' ')}")
+        if d == PRINT_OVER:
+            self._print_over.set()  # not a status reply: keep it out of the queue
+            return
         self.replies.put_nowait(d)
+
+    def clear_print_over(self) -> None:
+        self._print_over.clear()
+
+    async def wait_print_over(self, timeout: float) -> bool:
+        """Wait for the 'Print Over' message. Return False on timeout."""
+        try:
+            await asyncio.wait_for(self._print_over.wait(), timeout)
+            return True
+        except asyncio.TimeoutError:
+            return False
 
     # -- I/O --------------------------------------------------------------
     def chunk_size(self) -> int:

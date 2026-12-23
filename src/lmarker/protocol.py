@@ -148,14 +148,16 @@ def encode_job(labels: list[Label], settings: Settings | None = None) -> bytes:
     return bytes(out)
 
 
-# The vendor app refuses jobs above 10000 bytes. In hardware tests a job of 16387 bytes
-# worked and a job of 16561 bytes made the printer hang. See docs/PROTOCOL.md.
+# The vendor app refuses jobs above 10000 bytes. Hardware tests: 16387 bytes worked,
+# 16445 bytes and more made the printer hang. The record data seems to be limited to
+# 16384 bytes. The default stays below the largest job that worked. See docs/PROTOCOL.md.
 APP_MAX_JOB_BYTES = 10000
+DEFAULT_MAX_JOB_BYTES = 16000
 _JOB_OVERHEAD = 14  # 13 header bytes + the final 'E'
 
 
 def split_jobs(
-    labels: list[Label], settings: Settings | None = None, max_bytes: int = APP_MAX_JOB_BYTES
+    labels: list[Label], settings: Settings | None = None, max_bytes: int = DEFAULT_MAX_JOB_BYTES
 ) -> list[bytes]:
     """Build one or more jobs. No job is longer than `max_bytes` (0 = no limit).
 

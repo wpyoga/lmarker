@@ -153,3 +153,27 @@ Test: labels `01`..`N`, `--repeat 2`, `--length 10`, one job each. Each label re
 - `lmarker` splits a larger label list into jobs of at most 10000 bytes and waits for an idle printer
   before each later job. Each job has its own lead.
 - A job sent while the printer prints is accepted when it is small (2374 bytes). The printer printed it afterwards.
+
+## Printer messages (from a 18-job test, jobs cancelled on the printer)
+
+- `00` (1 byte): reply to the status request `01 23` when the printer is idle.
+- The printer does **not** reply to a status request while it prints. It answers later, after the job ends,
+  in one burst of `00` bytes (one for each request).
+- `50 72 69 6e 74 20 4f 76 65 72` = ASCII `Print Over`. Sent when a job ends. It was also sent after
+  the user cancelled a job on the printer. Not yet checked: a job that ends without a cancel.
+- `lmarker` waits for `Print Over` after each job before it sends the next one.
+
+## Job size limit, update
+
+- 285 labels (16445 bytes) hang the printer. 284 labels (16387 bytes) print.
+- Record data (job bytes minus the 13-byte header and the final `E`) is 16373 bytes for 284 labels
+  and 16431 bytes for 285 labels. This fits a limit of 16384 bytes of record data exactly.
+  A limit of 284 labels fits too. A test with different label sizes can separate the two.
+- `lmarker` now splits at 16000 bytes (the largest job that worked is 16387).
+
+## Lead (handle) length
+
+- Header bytes 9-10 ("left/right" offset) are 384 for the LK-300B. At 12 dots per mm this is 32 mm.
+  The lead after the first label of a copy was 32 mm in the tests.
+  The first lead of a job is longer (50 mm in the 18-job test, 51-60 mm before).
+- Hypothesis, not tested: `--left-right` sets the lead. Test: `--left-right 264` should give 10 mm less.
