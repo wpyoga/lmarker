@@ -63,7 +63,7 @@ Header (13 bytes):
 | 7 | 1 | letter spacing 0..20 |
 | 8 | 1 | alignment: 1 left, 0 center |
 | 9 | 2 | horizontal offset. Default 400 (type 280) or 384 (type 320 = LK-300B) |
-| 11 | 1 | `int(media_adjust + 20)` |
+| 11 | 1 | `int(length_adjust + 20)`, length adjust in percent |
 | 12 | 1 | `int(up_down * 10 + 30)` |
 
 Then one record per label, then the byte `'E'`.
@@ -124,7 +124,7 @@ Tested with `lmarker` on Linux/BlueZ. Lengths are measured by hand (about +-1 mm
 - Defaults that work: media `TUB`, size `3.0`. Media `LAB` 12 mm gave blank and cut-off output.
 - Sequence on the tube: lead (handle), half cut, text, full cut. The last text has no full cut.
 - Header byte 4 (`--copies`) repeats the **whole job**. Each copy has its own lead (32 mm, the first one 51-60 mm).
-- The per-label repeat (`--repeat`, `repeat` column) prints the repeats one after the other.
+- The per-label repeat (`--repeat-each`, `repeat` column) prints the repeats one after the other.
   There is one lead for the job. This is the same as the vendor app.
 - Cut mode `L` ("split line") prints a mark and does not cut. `C` ("half cut") gives the half cut and the full cut above.
 - Text `ABC123`, size 3, letter space 0, automatic length: 19 mm. With letter space 10: 24 mm.
@@ -132,11 +132,11 @@ Tested with `lmarker` on Linux/BlueZ. Lengths are measured by hand (about +-1 mm
 - First lead: 60 mm with automatic length. 51 mm with fixed length 20 mm.
   The lead also varies a little from print to print (user report), so single runs are
   not enough to show a cause. Repeat each test at least twice before you draw a conclusion.
-  The change from 60 to 51 mm may be noise. `--media-adjust` (0 or -10) gave the same 51 mm.
+  The change from 60 to 51 mm may be noise. `--length-adjust` (0 or -10) gave the same 51 mm.
 
 ## Job size limit
 
-Test: labels `01`..`N`, `--repeat 2`, `--length 10`, one job each. Each label record is 57 bytes
+Test: labels `01`..`N`, `--repeat-each 2`, `--length 10`, one job each. Each label record is 57 bytes
 (58 bytes when the text has 3 characters). Job size = 14 + the sum of the records.
 
 | Labels | Job bytes | Result |
@@ -149,7 +149,7 @@ Test: labels `01`..`N`, `--repeat 2`, `--length 10`, one job each. Each label re
   of records would settle it.
 - The vendor app refuses jobs above 10000 bytes (`createBTCode().size() <= 10000`).
 - It is not known if the limit counts bytes or printed pieces (labels x repeat). Test: 287 labels with
-  `--repeat 1` has the same bytes and half the pieces.
+  `--repeat-each 1` has the same bytes and half the pieces.
 - `lmarker` splits a larger label list into jobs of at most 10000 bytes and waits for an idle printer
   before each later job. Each job has its own lead.
 - A job sent while the printer prints is accepted when it is small (2374 bytes). The printer printed it afterwards.
@@ -176,7 +176,7 @@ Test: labels `01`..`N`, `--repeat 2`, `--length 10`, one job each. Each label re
 - Header bytes 9-10 ("left/right" offset) are 384 for the LK-300B. At 12 dots per mm this is 32 mm.
   The lead after the first label of a copy was 32 mm in the tests.
   The first lead of a job is longer (50 mm in the 18-job test, 51-60 mm before).
-- Hypothesis, not tested: `--left-right` sets the lead. Test: `--left-right 264` should give 10 mm less.
+- Tested: the header offset (`--cut-shift`) does not set the lead. See the calibration table.
 
 ## More printer messages and failure states
 
@@ -198,11 +198,11 @@ Names are from the app's resource strings (Chinese text in brackets). Results ar
 
 | CLI option | Header | App name | Result |
 |---|---|---|---|
-| `--cut-shift MM` (raw: `--left-right DOTS`) | bytes 9-10 = 384 + 12 * MM | Center adjustment (打印内容左右调整) | Moves the **cuts** along the tube against the text. -10 mm: first half cut 10 mm earlier, text did not move. Default 0 is perfect for the LK-300B. The handle length does not change. |
-| `--length-adjust PERCENT` (old name `--media-adjust`) | byte 11 = value + 20 | Length revise (套管长度校正) | Percent change of the label length. -10 gave 18 mm for a 20 mm label. Text size does not change. Centered text stays centered. The handle does not change. One report says +20 gave +50 %: not explained, measure again. |
+| `--cut-shift MM` (raw, expert mode: `--left-right DOTS`) | bytes 9-10 = 384 + 12 * MM | Center adjustment (打印内容左右调整) | Moves the **cuts** along the tube against the text. -10 mm: first half cut 10 mm earlier, text did not move. Default 0 is perfect for the LK-300B. The handle length does not change. |
+| `--length-adjust PERCENT` | byte 11 = value + 20 | Length revise (套管长度校正) | Percent change of the label length. -10 gave 18 mm for a 20 mm label. Text size does not change. Centered text stays centered. The handle does not change. Confirmed as a percentage by the user. |
 | `--up-down N` | byte 12 = value * 10 + 30 | Height adjustment (打印内容上下调整) | Moves the text across the tube (1.5 moved it "up"). Unit not measured. The app range is -3.0..3.0 in steps of 0.1. |
 
 - The handle is 50 mm for the first set of a job and 32 mm for each later set (`--copies`). It does not change with
   `--length`, `--align`, or the three values above. No job value for the handle is known.
-- `--copies N` prints the whole set N times, with a handle for each set. `--repeat-each N` (old name `--repeat`)
+- `--copies N` prints the whole set N times, with a handle for each set. `--repeat-each N`
   prints each label N times in a row, with one handle.

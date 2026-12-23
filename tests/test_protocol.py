@@ -123,9 +123,9 @@ def test_split_jobs_label_too_large():
 
 
 def test_calibration_ranges():
-    for bad in (Settings(media_adjust=21), Settings(up_down=3.5), Settings(left_right=-1)):
+    for bad in (Settings(length_adjust=21), Settings(up_down=3.5), Settings(cut_offset=-1)):
         with pytest.raises(ProtocolError):
             encode_job([Label("A")], bad)
-    job = encode_job([Label("A")], Settings(media_adjust=-10, up_down=1.5, left_right=264))
+    job = encode_job([Label("A")], Settings(length_adjust=-10, up_down=1.5, cut_offset=264))
     assert job[11] == 10 and job[12] == 45
     assert int.from_bytes(job[9:11], "big") == 264

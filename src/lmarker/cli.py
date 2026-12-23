@@ -12,7 +12,7 @@ from . import ble
 from .labels import load_labels
 from .protocol import (
     CUT_MODES,
-    DEFAULT_LEFT_RIGHT,
+    DEFAULT_CUT_OFFSET,
     DOTS_PER_MM,
     MEDIA_SIZES,
     ProtocolError,
@@ -24,7 +24,7 @@ from .protocol import (
 
 def _add_job_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("file", help="labels file: .csv (see examples/) or .txt (one label per line)")
-    p.add_argument("--device", choices=sorted(DEFAULT_LEFT_RIGHT), default="320", help="320 = LK-300B")
+    p.add_argument("--device", choices=sorted(DEFAULT_CUT_OFFSET), default="320", help="320 = LK-300B")
     p.add_argument("--media", choices=sorted(MEDIA_SIZES), default="TUB", help="TUB = tube, STU = heat-shrink tube, LAB = stickers")
     p.add_argument("--size", default="3.0", help="TUB/STU: 3.0 4.0 5.0 6.0. LAB: 6 9 12 (mm)")
     p.add_argument("--copies", type=int, default=1,
@@ -37,15 +37,17 @@ def _add_job_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--cut-shift", type=float, default=0.0, metavar="MM",
                    help="move the cuts along the tube against the text. Plus = later, minus = "
                         "earlier. The default 0 is right for the LK-300B. It does not change the handle")
-    p.add_argument("--left-right", type=int, default=None, metavar="DOTS", help=argparse.SUPPRESS)
-    p.add_argument("--length-adjust", "--media-adjust", dest="media_adjust", type=float, default=0.0,
+    p.add_argument("--left-right", type=int, default=None, metavar="DOTS",
+                   help="EXPERT MODE, DO NOT USE. The raw cut offset in dots (12 dots = 1 mm). "
+                        "The LK-300B default is 384. Use --cut-shift instead")
+    p.add_argument("--length-adjust", dest="length_adjust", type=float, default=0.0,
                    metavar="PERCENT", help="make the labels longer (plus) or shorter (minus), -20..20 percent. "
                    "Text size and centering stay the same")
     p.add_argument("--up-down", type=float, default=0.0, metavar="N",
                    help="move the text across the tube, -3.0..3.0 (unit not measured yet)")
     p.add_argument("--length", type=int, default=None, metavar="MM",
                    help="fixed label length in mm (0 = automatic). A CSV column overrides it")
-    p.add_argument("--repeat-each", "--repeat", dest="repeat", type=int, default=None, metavar="N",
+    p.add_argument("--repeat-each", dest="repeat", type=int, default=None, metavar="N",
                    help="print each label N times in a row (1..9999), then the next label. "
                         "One handle for the job. A CSV column 'repeat' overrides it")
     p.add_argument("--text-size", type=int, choices=range(1, 7), default=None,
@@ -57,13 +59,15 @@ def _add_job_args(p: argparse.ArgumentParser) -> None:
 
 
 def _settings(a: argparse.Namespace) -> Settings:
-    left_right = a.left_right
-    if left_right is None and a.cut_shift:
-        left_right = DEFAULT_LEFT_RIGHT[a.device] + round(a.cut_shift * DOTS_PER_MM)
+    if a.left_right is not None and a.cut_shift:
+        raise ProtocolError("use --cut-shift or --left-right, not both")
+    cut_offset = a.left_right
+    if cut_offset is None and a.cut_shift:
+        cut_offset = DEFAULT_CUT_OFFSET[a.device] + round(a.cut_shift * DOTS_PER_MM)
     return Settings(
         device=a.device, media=a.media, size=a.size, copies=a.copies, cut=a.cut,
         density=a.density, word_space=a.word_space, align=a.align,
-        left_right=left_right, media_adjust=a.media_adjust, up_down=a.up_down, zoom=a.zoom,
+        cut_offset=cut_offset, length_adjust=a.length_adjust, up_down=a.up_down, zoom=a.zoom,
     )
 
 
@@ -196,21 +200,21 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="lmarker", description=__doc__)
     sub = ap.add_subparsers(dest="cmd", required=True)
 
-    p = sub.add_parser("scan", help="find BLE devices")
+    p = sub.add_parser("scan", allow_abbrev=False, help="find BLE devices")
     p.add_argument("--timeout", type=float, default=8.0)
     p.add_argument("--name", help="only names that contain this text")
     p.set_defaults(fn=_scan)
 
-    p = sub.add_parser("inspect", help="list GATT services and ask for printer status")
+    p = sub.add_parser("inspect", allow_abbrev=False, help="list GATT services and ask for printer status")
     p.add_argument("address", help="device address, or the name of one device")
     p.add_argument("--scan-time", type=float, default=6.0, help="seconds to look for a name")
     p.set_defaults(fn=_inspect)
 
-    p = sub.add_parser("encode", help="build the job and show it as hex (no printer needed)")
+    p = sub.add_parser("encode", allow_abbrev=False, help="build the job and show it as hex (no printer needed)")
     _add_job_args(p)
     p.set_defaults(fn=None)
 
-    p = sub.add_parser("print", help="send the labels to the printer")
+    p = sub.add_parser("print", allow_abbrev=False, help="send the labels to the printer")
     p.add_argument("address", help="device address, or the name of one device")
     p.add_argument("--scan-time", type=float, default=6.0, help="seconds to look for a name")
     _add_job_args(p)

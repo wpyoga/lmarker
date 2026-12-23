@@ -21,7 +21,7 @@ MEDIA_SIZES = {
 CUT_MODES = {"half": "C", "line": "L", "none": "N"}
 STYLES = {"underline": "L", "normal": "N", "box": "F"}
 DOTS_PER_MM = 12
-DEFAULT_LEFT_RIGHT = {"280": 400, "320": 384}  # LK-300B is the "320/300B" type
+DEFAULT_CUT_OFFSET = {"280": 400, "320": 384}  # LK-300B is the "320/300B" type
 
 _CJK = re.compile(r"[一-龥-]")
 SERIAL_MARK = "①"  # circled 1: placeholder for the serial number
@@ -43,8 +43,8 @@ class Settings:
     density: int = 5  # 1..15
     word_space: int = 0  # 0..20
     align: Literal["left", "center"] = "center"
-    left_right: int | None = None  # horizontal offset, default per device
-    media_adjust: float = 0.0  # "bushSetting" in the app
+    cut_offset: int | None = None  # dots, header bytes 9-10. Default per device
+    length_adjust: float = 0.0  # percent, -20..20 ("bushSetting" in the app)
     up_down: float = 0.0  # "printUpDownSetting" in the app
     zoom: Literal[100, 50] = 100
 
@@ -117,12 +117,12 @@ def _validate(s: Settings) -> None:
         raise ProtocolError("word_space must be 0..20")
     if not 1 <= s.copies <= 255:
         raise ProtocolError("copies must be 1..255")
-    if not -20 <= s.media_adjust <= 20:
+    if not -20 <= s.length_adjust <= 20:
         raise ProtocolError("length adjust must be -20..20 (percent)")
     if not -3.0 <= s.up_down <= 3.0:
         raise ProtocolError("up/down must be -3.0..3.0")
-    if s.left_right is not None and not 0 <= s.left_right <= 0xFFFF:
-        raise ProtocolError("left/right offset must be 0..65535 dots")
+    if s.cut_offset is not None and not 0 <= s.cut_offset <= 0xFFFF:
+        raise ProtocolError("cut offset must be 0..65535 dots")
 
 
 def _size_code(s: Settings) -> int:
@@ -142,9 +142,9 @@ def encode_job(labels: list[Label], settings: Settings | None = None) -> bytes:
     out.append(s.density + 7 if s.density >= 10 else s.density)
     out.append(s.word_space)
     out.append(1 if s.align == "left" else 0)
-    lr = s.left_right if s.left_right is not None else DEFAULT_LEFT_RIGHT[s.device]
+    lr = s.cut_offset if s.cut_offset is not None else DEFAULT_CUT_OFFSET[s.device]
     out += lr.to_bytes(2, "big")
-    out.append(int(s.media_adjust + 20.0) & 0xFF)
+    out.append(int(s.length_adjust + 20.0) & 0xFF)
     out.append(int(s.up_down * 10.0 + 30.0) & 0xFF)
 
     for lb in labels:
